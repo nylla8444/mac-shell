@@ -7,6 +7,7 @@ use crate::{
     gfx::*,
     glass::{Compose, Glass},
     menu::Menu,
+    search::Search,
     sys,
 };
 use std::{
@@ -34,6 +35,7 @@ pub struct App {
     pub menu: OnceCell<Rc<Menu>>,
     pub bar: OnceCell<Rc<Bar>>,
     pub dock: OnceCell<Rc<Dock>>,
+    pub search: OnceCell<Rc<Search>>,
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
@@ -82,4 +84,5 @@ impl App {
         }
     }
 }
+
 

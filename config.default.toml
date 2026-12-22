@@ -29,3 +29,5 @@ enabled = true
 hotkey = "alt+space"
 files = true            # also search files, using the index Windows already keeps
 web = true              # offer a web search as the last result
+web_address = "https://www.google.com/search?q="
+

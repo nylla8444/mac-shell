@@ -6,9 +6,12 @@ mod apps;
 mod bar;
 mod cfg;
 mod dock;
+mod find;
 mod gfx;
 mod glass;
+mod icons;
 mod menu;
+mod search;
 mod sys;
 mod taskbar;
 mod win;
@@ -19,7 +22,7 @@ use windows::{
     Win32::{
         Foundation::*,
         System::{Ole::OleInitialize, Threading::*},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -30,7 +33,27 @@ const CATALOG: u32 = WM_APP + 1;
 const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 const MAIN: PCWSTR = w!("mac-shell main");
 
-pub fn toggle_search() {}
+pub fn toggle_search() {
+    if let Some(s) = app().search.get() {
+        let _ = s.toggle(false);
+    }
+}
+pub fn show_apps() {
+    if let Some(s) = app().search.get() {
+        let _ = s.toggle(true);
+    }
+}
+
+/// Registers the search shortcut from the settings. Another program may already own it.
+fn bind_hotkey(main: HWND) {
+    let c = app().cfg();
+    let want = c.s("search.hotkey", "alt+space");
+    unsafe {
+        let _ = UnregisterHotKey(Some(main), 1);
+        let ok = search::hotkey(&want).is_some_and(|(m, k)| RegisterHotKey(Some(main), 1, m, k).is_ok());
+        let _ = std::fs::write(cfg::dir().join("hotkey.txt"), format!("{want}: {}\n", if ok { "ready" } else { "not available, pick another one in config.toml" }));
+    }
+}
 
 /// A game or video took over the whole screen, or gave it back.
 pub fn fullscreen(on: bool) {
@@ -75,6 +98,7 @@ impl win::Win for Main {
             WM_TIMER if w.0 == TICK => {
                 if cfg::stamp() != a.cfg().stamp {
                     *a.cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+                    bind_hotkey(h);
                     relayout();
                 }
                 refresh();
@@ -99,6 +123,7 @@ impl win::Win for Main {
                     let _ = d.reload();
                 }
             }
+            WM_HOTKEY => toggle_search(),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
                 if self.plugged.replace(now) && !now {
@@ -125,6 +150,9 @@ impl win::Win for Main {
                 3 => if let Some(d) = a.dock.get() { d.pretend(l.0) },
                 4 => if let Some(d) = a.dock.get() { let _ = d.context(l.0 as usize); },
                 5 => if let Some(d) = a.dock.get() { let _ = std::fs::write(cfg::dir().join("dock.txt"), d.describe()); },
+                6 => toggle_search(),
+                7 => show_apps(),
+                8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
             _ if m == self.hook => {
@@ -181,6 +209,7 @@ fn run() -> Result<()> {
             menu: Default::default(),
             bar: Default::default(),
             dock: Default::default(),
+            search: Default::default(),
         });
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
@@ -189,6 +218,10 @@ fn run() -> Result<()> {
         }
         if a.cfg().b("dock.enabled", true) {
             let _ = a.dock.set(dock::Dock::new(&a.compose)?);
+        }
+        if a.cfg().b("search.enabled", true) {
+            let _ = a.search.set(search::Search::new(&a.compose)?);
+            bind_hotkey(main);
         }
         relayout();
         let _ = RegisterShellHookWindow(main);
@@ -246,10 +279,13 @@ fn main() -> Result<()> {
                 "dock-hover" => 3,
                 "dock-menu" => 4,
                 "dock-list" => 5,
+                "search" => 6,
+                "apps" => 7,
+                "search-list" => 8,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
-            let h = FindWindowW(w!("MacShellWindow"), MAIN)?;
+            let Ok(h) = FindWindowW(w!("MacShellWindow"), MAIN) else { return Ok(()) };
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
         }
         if std::env::var_os("MAC_SHELL_CHILD").is_none() {
@@ -262,5 +298,6 @@ fn main() -> Result<()> {
         run()
     }
 }
+
 
 
