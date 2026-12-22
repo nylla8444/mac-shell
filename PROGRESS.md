@@ -8,10 +8,10 @@ Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no s
 - [x] Menu bar with working menus (tested live 2026-12-25: 14.8 MB private, gives the screen space back on quit)
 - [x] Dock (tested live; tools/test-taskbar.ps1 passes 7 of 7: the Windows taskbar returns after quit, crash and restore)
 - [x] Search box (tested live: tools/test-search.ps1 passes 13 of 13)
-- [ ] Settings file with live reload
+- [x] Settings file with live reload (tools/test-mouse.ps1, 11 of 11)
 - [ ] Safe start, crash recovery, install and uninstall scripts
-- [ ] Compare screenshots with macOS 27 Golden Gate, fix what looks off, list what still differs (user asked for this)
-- [ ] Memory and CPU measured with everything running
+- [x] Compare screenshots with macOS 27 Golden Gate, fix what looks off, list what still differs (user asked for this)
+- [x] Memory and CPU measured with everything running (tools/measure.ps1: about 22 MB private at start, about 40 MB after using the app grid, 0.1% of one core idle, 16% of one core while the dock animates)
 - [ ] Morning report (REPORT.md)
 
 

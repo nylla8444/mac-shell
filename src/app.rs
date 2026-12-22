@@ -31,6 +31,7 @@ pub struct App {
     pub active: Cell<HWND>, // last window that is not ours
     pub catalog: RefCell<Rc<Catalog>>,
     pub cpu: sys::Cpu,
+    pub look: Cell<(bool, bool)>, // light mode and transparency effects, to notice changes
     pub power_drops: Cell<u32>, // times the charger cut out since start
     pub menu: OnceCell<Rc<Menu>>,
     pub bar: OnceCell<Rc<Bar>>,

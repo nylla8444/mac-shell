@@ -136,7 +136,7 @@ impl Dock {
         }
         self.shown.set(if self.autohide() { 0.0 } else { 1.0 });
         self.icons.clear();
-        *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, z.height().ceil() as i32)?);
+        *self.surf.borrow_mut() = None; // made again by reload, in the right size
         self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
         a.tint(&self.glass, 0.55)?;
         self.reload()?;
@@ -195,7 +195,26 @@ impl Dock {
             self.icons.want(&t.entry.id, px);
         }
         *self.tiles.borrow_mut() = v;
+        self.fit()?;
         self.render()
+    }
+
+    /// Keeps the drawing surface only as wide as the dock can get, plus room for the labels.
+    fn fit(&self) -> Result<()> {
+        let (a, z) = (app(), self.size());
+        let (_, l, r) = self.place(&Size { mag: 1.0, ..z });
+        let w = ((r - l + 2.0 * (z.icon * (z.mag - 1.0) * 2.0 + 110.0 * a.scale)).ceil() as i32 + 1 & !1).min(a.sw);
+        let h = Size::of(0).height().ceil() as i32;
+        if self.surf.borrow().as_ref().is_none_or(|s| s.w != w || s.h != h) {
+            *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
+            self.icons.new_surface();
+        }
+        Ok(())
+    }
+
+    /// Screen position of the left edge of the drawing surface.
+    fn left(&self) -> f32 {
+        self.surf.borrow().as_ref().map_or(0, |s| (app().sw - s.w) / 2) as f32
     }
 
     /// Tiles that start a new section: open apps that are not pinned, then the recycle bin.
@@ -252,6 +271,7 @@ impl Dock {
         let (pos, l, r) = self.place(&z);
         let cuts = self.dividers();
         let h = surf.h as f32;
+        let x0 = ((a.sw - surf.w) / 2) as f32;
         let slide = (1.0 - self.shown.get()) * (z.plate() + z.gap + 4.0);
         let bottom = h - z.gap + slide;
         let top = bottom - z.plate();
@@ -261,11 +281,11 @@ impl Dock {
         let light = a.light();
         let active = a.entry(a.active.get()).map(|e| e.id);
         surf.draw(|rt| unsafe {
-            rt.SetTransform(&Matrix3x2::translation(l, top));
+            rt.SetTransform(&Matrix3x2::translation(l - x0, top));
             panel_edge(rt, r - l, z.plate(), radius, light)?;
             // Nearly invisible fill, so clicks between icons land on the dock.
             rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, r - l, z.plate()), radiusX: radius, radiusY: radius }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
-            rt.SetTransform(&Matrix3x2::identity());
+            rt.SetTransform(&Matrix3x2::translation(-x0, 0.0)); // from here on in screen positions
             let dot = brush(rt, a.ink(0.75))?;
             for (i, t) in tiles.iter().enumerate() {
                 let (x, s) = pos[i];
@@ -290,7 +310,7 @@ impl Dock {
                 let name = &tiles[i].entry.name;
                 let w = text_width(&a.gfx, &f, name)? + 22.0 * a.scale;
                 let (x, s) = pos[i];
-                let cx = (x + s / 2.0).clamp(w / 2.0 + 4.0, a.sw as f32 - w / 2.0 - 4.0);
+                let cx = (x + s / 2.0).clamp(x0 + w / 2.0 + 4.0, (a.sw as f32 - x0 - w / 2.0 - 4.0).max(x0 + w / 2.0 + 4.0));
                 let b = bottom - z.pad - s - 9.0 * a.scale;
                 let rc = rect(cx - w / 2.0, b - 25.0 * a.scale, cx + w / 2.0, b);
                 let (bg, fg) = if light { (rgba(0.96, 0.96, 0.98, 0.94), rgba(0.0, 0.0, 0.0, 0.88)) } else { (rgba(0.16, 0.16, 0.18, 0.94), rgba(1.0, 1.0, 1.0, 0.94)) };
@@ -302,7 +322,7 @@ impl Dock {
             Ok(())
         })?;
         *self.boxes.borrow_mut() = pos;
-        surf.present(0, a.sh - surf.h, 255)
+        surf.present(x0 as i32, a.sh - surf.h, 255)
     }
 
     fn hit(&self) -> Option<usize> {
@@ -476,7 +496,7 @@ impl Win for Dock {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
             WM_MOUSEMOVE => {
-                self.mouse.set(Some(lo(l) as f32));
+                self.mouse.set(Some(lo(l) as f32 + self.left()));
                 if !self.inside.replace(true) {
                     unsafe {
                         let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
@@ -492,7 +512,7 @@ impl Win for Dock {
             }
             WM_TIMER if w.0 == FRAME => self.frame(),
             WM_LBUTTONUP => {
-                self.mouse.set(Some(lo(l) as f32));
+                self.mouse.set(Some(lo(l) as f32 + self.left()));
                 if app().menu().open.get() {
                     app().menu().close();
                 } else if let Some(i) = self.hit() {
@@ -500,7 +520,7 @@ impl Win for Dock {
                 }
             }
             WM_RBUTTONUP => {
-                self.mouse.set(Some(lo(l) as f32));
+                self.mouse.set(Some(lo(l) as f32 + self.left()));
                 if let Some(i) = self.hit() {
                     let _ = self.context(i);
                 }

@@ -120,6 +120,10 @@ impl win::Win for Main {
                 unsafe {
                     let _ = KillTimer(Some(h), SETTLE);
                 }
+                let look = (a.light(), sys::transparency());
+                if a.look.replace(look) != look {
+                    relayout(); // Windows switched between light and dark
+                }
                 refresh();
                 if let Some(d) = a.dock.get() {
                     let _ = d.reload();
@@ -220,6 +224,7 @@ fn run() -> Result<i32> {
             active: Default::default(),
             catalog: Default::default(),
             cpu: Default::default(),
+            look: Default::default(),
             power_drops: Cell::new(0),
             menu: Default::default(),
             bar: Default::default(),
@@ -238,6 +243,7 @@ fn run() -> Result<i32> {
             let _ = a.search.set(search::Search::new(&a.compose)?);
             bind_hotkey(main);
         }
+        a.look.set((a.light(), sys::transparency()));
         relayout();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);

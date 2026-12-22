@@ -30,8 +30,9 @@ try {
     Mouse $bar 0x201 240 15; Check 'a second click closes it' (-not (Open))
     Mouse $bar 0x200 30 15; Check 'moving alone opens nothing' (-not (Open))
     Mouse $bar 0x201 30 15; Mouse $bar 0x201 900 15; Check 'a click on the empty bar closes it' (-not (Open))
-    Mouse $dock 0x200 530 60; Start-Sleep -Milliseconds 300; Mouse $dock 0x205 530 60; Check 'a right click on the dock opens a menu' (Open)
-    Mouse $dock 0x202 530 60; Check 'a left click on the dock closes it first' (-not (Open))
+    $q = New-Object B.W+R; [void][B.W]::GetWindowRect($dock, [ref]$q); $x = 530 - $q.L; $y = $q.Bt - $q.T - 45
+    Mouse $dock 0x200 $x $y; Start-Sleep -Milliseconds 300; Mouse $dock 0x205 $x $y; Check 'a right click on the dock opens a menu' (Open)
+    Mouse $dock 0x202 $x $y; Check 'a left click on the dock closes it first' (-not (Open))
     $t = Get-Content "$dir\config.toml" -Raw; $t.Replace('height = 28', 'height = 40') | Set-Content "$dir\config.toml"; Start-Sleep 3
     $q = New-Object B.W+R; [void][B.W]::GetWindowRect($bar, [ref]$q); Check 'a saved setting applies by itself' ($q.Bt - $q.T -eq 50) "bar is $($q.Bt - $q.T) pixels high (40 at 125%)"
     'height = [[[ broken' | Set-Content "$dir\config.toml"; Start-Sleep 3

@@ -5,7 +5,7 @@ use crate::{
     gfx::*,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     sync::{
         OnceLock,
@@ -34,12 +34,13 @@ struct Art {
     px: Pixels,
     pale: bool, // nearly white, so it needs a dark tile to be visible
     full: bool, // the picture already fills its square, so it needs no tile behind it
-    bmp: RefCell<Option<ID2D1Bitmap>>,
 }
 
 pub struct Icons {
     owner: HWND,
     art: RefCell<HashMap<String, Option<Art>>>,
+    tiles: RefCell<HashMap<String, (f32, ID2D1Bitmap)>>, // finished tiles, drawn once and then only scaled
+    max: Cell<f32>,                                      // largest size a tile is shown at
 }
 
 type Job = (isize, String, i32);
@@ -64,14 +65,21 @@ fn loader() -> &'static Sender<Job> {
 
 impl Icons {
     pub fn new(owner: HWND) -> Self {
-        Self { owner, art: Default::default() }
+        Self { owner, art: Default::default(), tiles: Default::default(), max: Cell::new(0.0) }
     }
 
     pub fn clear(&self) {
         self.art.borrow_mut().clear();
+        self.tiles.borrow_mut().clear();
+    }
+
+    /// Finished tiles belong to one drawing surface, so a new surface needs new ones.
+    pub fn new_surface(&self) {
+        self.tiles.borrow_mut().clear();
     }
 
     pub fn want(&self, id: &str, px: i32) {
+        self.max.set(px as f32);
         if id == APPS || id.is_empty() || self.art.borrow().contains_key(id) {
             return;
         }
@@ -85,12 +93,37 @@ impl Icons {
         // Ignore icons nobody waits for any more, for example after the search window closed.
         let wanted = self.art.borrow().contains_key(&id);
         if let (Some(px), true) = (px, wanted) {
-            let a = Art { pale: is_pale(&px), full: fills_square(&px), px, bmp: Default::default() };
+            let a = Art { pale: is_pale(&px), full: fills_square(&px), px };
             self.art.borrow_mut().insert(id, Some(a));
         }
     }
 
     pub fn paint(&self, rt: &ID2D1RenderTarget, id: &str, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
+        if id != APPS && !matches!(self.art.borrow().get(id), Some(Some(_))) {
+            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + s, y + s), radiusX: s * 0.225, radiusY: s * 0.225 };
+            unsafe { rt.FillRoundedRectangle(&rr, &brush(rt, app().ink(0.12))?) }; // still loading
+            return Ok(());
+        }
+        if self.tiles.borrow().get(id).is_none_or(|t| t.0 + 1.0 < s) {
+            let n = self.max.get().max(s).ceil();
+            let bmp = unsafe {
+                let own = rt.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: n, height: n }), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
+                own.BeginDraw();
+                own.Clear(None);
+                let r = self.tile(&own.cast()?, id, 0.0, 0.0, n, light);
+                own.EndDraw(None, None)?;
+                r?;
+                own.GetBitmap()?
+            };
+            self.tiles.borrow_mut().insert(id.into(), (n, bmp));
+        }
+        let tiles = self.tiles.borrow();
+        unsafe { rt.DrawBitmap(&tiles[id].1, Some(&rect(x, y, x + s, y + s)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        Ok(())
+    }
+
+    /// Draws one finished tile: background, picture and edge.
+    fn tile(&self, rt: &ID2D1RenderTarget, id: &str, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
         let plates = app().cfg().b("dock.icon_plates", true);
         let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + s, y + s), radiusX: s * 0.225, radiusY: s * 0.225 };
         unsafe {
@@ -106,13 +139,9 @@ impl Icons {
                 return rim(rt, &rr, light);
             }
             let art = self.art.borrow();
-            let Some(Some(p)) = art.get(id) else {
-                rt.FillRoundedRectangle(&rr, &brush(rt, app().ink(0.12))?); // still loading
-                return Ok(());
-            };
-            if p.bmp.borrow().is_none() {
-                let n = p.px.size;
-                *p.bmp.borrow_mut() = Some(rt.CreateBitmap(
+            let Some(Some(p)) = art.get(id) else { return Ok(()) };
+            let n = p.px.size;
+            let bmp = &rt.CreateBitmap(
                     D2D_SIZE_U { width: n, height: n },
                     Some(p.px.data.as_ptr() as *const _),
                     n * 4,
@@ -121,10 +150,7 @@ impl Icons {
                         dpiX: 96.0,
                         dpiY: 96.0,
                     },
-                )?);
-            }
-            let bmp = p.bmp.borrow();
-            let bmp = bmp.as_ref().unwrap();
+                )?;
             let draw = |i: f32| rt.DrawBitmap(bmp, Some(&rect(x + i, y + i, x + s - i, y + s - i)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
             if !plates || id == BIN {
                 draw(0.0);
