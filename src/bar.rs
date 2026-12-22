@@ -5,6 +5,7 @@ use crate::{
     gfx::*,
     menu::{At, Item},
     sys::{self, Net},
+    taskbar,
     win::*,
 };
 use std::{
@@ -310,12 +311,15 @@ fn logo_items() -> Vec<Item> {
         Item::new("Customize This Desktop...", || apps::run("notepad.exe", &format!("\"{}\"", crate::cfg::file().display()))),
         Item::line(),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),
+        // The Windows taskbar still holds the tray icons of other programs.
+        Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle),
         Item::line(),
         Item::new("Lock Screen", || unsafe { let _ = LockWorkStation(); }),
         Item::new("Sleep", || unsafe { let _ = SetSuspendState(false, false, false); }),
         Item::new("Restart...", || if confirm("Restart") { shutdown(w!("/r /t 0")) }),
         Item::new("Shut Down...", || if confirm("Shut down") { shutdown(w!("/s /t 0")) }),
         Item::line(),
+        Item::new("Restart mac-shell", crate::restart),
         Item::new("Quit mac-shell", || unsafe { PostQuitMessage(0) }),
     ]
 }

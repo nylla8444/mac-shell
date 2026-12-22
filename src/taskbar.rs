@@ -72,6 +72,10 @@ pub fn restore() {
     let _ = fs::remove_file(note());
 }
 
+pub fn toggle() {
+    if is_hidden_by_us() { restore() } else { hide() }
+}
+
 pub fn is_hidden_by_us() -> bool {
     note().exists()
 }

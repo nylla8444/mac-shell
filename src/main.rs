@@ -34,6 +34,13 @@ pub const REFRESH: u32 = WM_APP + 3;
 const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 const MAIN: PCWSTR = w!("mac-shell main");
 
+/// Exit code that asks the guard for a fresh start.
+const AGAIN: i32 = 3;
+
+pub fn restart() {
+    unsafe { PostQuitMessage(AGAIN) }
+}
+
 pub fn toggle_search() {
     if let Some(s) = app().search.get() {
         let _ = s.toggle(false);
@@ -103,7 +110,12 @@ impl win::Win for Main {
                     relayout();
                 }
                 refresh();
+                if taskbar::is_hidden_by_us() {
+                    taskbar::keep_hidden();
+                }
             }
+            WM_DISPLAYCHANGE if unsafe { GetSystemMetrics(SM_CXSCREEN) != a.sw || GetSystemMetrics(SM_CYSCREEN) != a.sh } => restart(),
+            WM_ENDSESSION if w.0 != 0 => taskbar::restore(), // Windows is shutting down
             WM_TIMER if w.0 == SETTLE => {
                 unsafe {
                     let _ = KillTimer(Some(h), SETTLE);
@@ -154,6 +166,7 @@ impl win::Win for Main {
                 5 => if let Some(d) = a.dock.get() { let _ = std::fs::write(cfg::dir().join("dock.txt"), d.describe()); },
                 6 => toggle_search(),
                 7 => show_apps(),
+                9 => restart(),
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -185,7 +198,7 @@ fn load_catalog(main: HWND) {
     });
 }
 
-fn run() -> Result<()> {
+fn run() -> Result<i32> {
     unsafe {
         OleInitialize(None)?;
         let compose = glass::Compose::new()?;
@@ -241,7 +254,7 @@ fn run() -> Result<()> {
             appbar::release(d.hwnd);
         }
         taskbar::restore();
-        Ok(())
+        Ok(msg.wParam.0 as i32)
     }
 }
 
@@ -252,8 +265,10 @@ fn guard() -> Result<()> {
     loop {
         let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).env("MAC_SHELL_CHILD", "1").status());
         taskbar::restore();
-        if run.is_ok_and(|s| s.success()) {
-            return Ok(());
+        match run.map(|s| s.code()) {
+            Ok(Some(0)) => return Ok(()),
+            Ok(Some(AGAIN)) => continue,
+            _ => {}
         }
         crashes.retain(|t| t.elapsed().as_secs() < 60);
         crashes.push(std::time::Instant::now());
@@ -284,6 +299,7 @@ fn main() -> Result<()> {
                 "search" => 6,
                 "apps" => 7,
                 "search-list" => 8,
+                "restart" => 9,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
@@ -297,7 +313,7 @@ fn main() -> Result<()> {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
-        run()
+        std::process::exit(run()?)
     }
 }
 

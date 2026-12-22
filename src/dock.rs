@@ -70,9 +70,11 @@ struct Size {
 }
 
 impl Size {
-    fn now() -> Self {
+    /// Sizes for a dock with this many icons. They shrink when there are too many to fit on the screen.
+    fn of(n: usize) -> Self {
         let (c, s) = (app().cfg(), app().scale);
-        let icon = c.n("dock.size", 40.0, 24.0, 96.0) * s;
+        let fits = app().sw as f32 * 0.96 / (n as f32 * 1.25 + 1.4);
+        let icon = (c.n("dock.size", 40.0, 24.0, 96.0) * s).min(fits);
         Self {
             icon,
             pad: (icon * 0.31).round(),
@@ -112,12 +114,16 @@ impl Dock {
         Ok(d)
     }
 
+    fn size(&self) -> Size {
+        Size::of(self.tiles.borrow().len())
+    }
+
     fn autohide(&self) -> bool {
         app().cfg().b("dock.autohide", false)
     }
 
     pub fn layout(&self) -> Result<()> {
-        let (a, z) = (app(), Size::now());
+        let (a, z) = (app(), Size::of(0));
         if a.cfg().b("dock.hide_windows_taskbar", true) {
             taskbar::hide();
         } else {
@@ -183,7 +189,7 @@ impl Dock {
         extra.sort_by_key(|t| old.iter().position(|o| *o == t.entry.id).unwrap_or(usize::MAX));
         v.extend(extra);
         v.push(Tile { entry: known(BIN, "Recycle Bin"), pinned: true, wins: vec![] });
-        let z = Size::now();
+        let z = Size::of(v.len());
         let px = (z.icon * z.mag).ceil() as i32;
         for t in &v {
             self.icons.want(&t.entry.id, px);
@@ -236,7 +242,7 @@ impl Dock {
     }
 
     fn render(&self) -> Result<()> {
-        let (a, z) = (app(), Size::now());
+        let (a, z) = (app(), self.size());
         let surf = self.surf.borrow();
         let Some(surf) = surf.as_ref() else { return Ok(()) };
         let tiles = self.tiles.borrow();
@@ -301,7 +307,7 @@ impl Dock {
 
     fn hit(&self) -> Option<usize> {
         let m = self.mouse.get()?;
-        let sp = Size::now().space / 2.0;
+        let sp = self.size().space / 2.0;
         self.boxes.borrow().iter().position(|b| m >= b.0 - sp && m < b.0 + b.1 + sp)
     }
 
@@ -357,7 +363,7 @@ impl Dock {
     }
 
     pub fn context(&self, i: usize) -> Result<()> {
-        let (a, z) = (app(), Size::now());
+        let (a, z) = (app(), self.size());
         let tiles = self.tiles.borrow();
         let Some(t) = tiles.get(i) else { return Ok(()) };
         let id = t.entry.id.clone();
@@ -375,9 +381,7 @@ impl Dock {
             v.push(Item::new("Open", || apps::open("shell:RecycleBinFolder")));
         } else if id == APPS {
             v.push(Item::new("Applications Folder", || apps::open("shell:AppsFolder")));
-            v.push(Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, || {
-                if taskbar::is_hidden_by_us() { taskbar::restore() } else { taskbar::hide() }
-            }));
+            v.push(Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle));
             v.push(Item::new("Dock Settings...", || apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display()))));
         } else {
             let o = id.clone();
