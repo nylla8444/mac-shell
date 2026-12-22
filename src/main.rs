@@ -104,6 +104,7 @@ impl win::Win for Main {
         let a = app();
         match m {
             WM_TIMER if w.0 == TICK => {
+                a.note_active(unsafe { GetForegroundWindow() });
                 if cfg::stamp() != a.cfg().stamp {
                     *a.cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
                     bind_hotkey(h);
@@ -120,6 +121,8 @@ impl win::Win for Main {
                 unsafe {
                     let _ = KillTimer(Some(h), SETTLE);
                 }
+                // Store apps become active before their window is ready, so look again now.
+                a.note_active(unsafe { GetForegroundWindow() });
                 let look = (a.light(), sys::transparency());
                 if a.look.replace(look) != look {
                     relayout(); // Windows switched between light and dark

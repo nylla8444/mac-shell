@@ -1,0 +1,57 @@
+# Report, 25 December 2026
+
+Everything here was checked on this laptop that morning unless it says otherwise.
+
+## What is running now
+
+mac-shell, a 534 KB Rust program: menu bar, dock, search box and app grid in the style of macOS 27. It starts with Windows. The Windows taskbar is hidden while it runs.
+
+| Measured at about 06:50 with `tools/measure.ps1` | |
+|---|---|
+| Memory after start | 21.1 MB private, plus 1.6 MB for the guard process |
+| Memory after using the app grid | about 40 MB private (it levels off, checked over six openings) |
+| CPU when idle | 0.09% of one core |
+| CPU while the dock animates | 15.5% of one core |
+
+It runs on top of Windows, so it adds this memory. It does not remove Explorer or any other part of Windows.
+
+## Tests
+
+11 unit tests and 46 live checks pass on this build: taskbar 7, mouse 11, search 13, daily life 8, launch 7. The uninstaller was tested too: every setting `status.ps1` reads was the same as before the install.
+
+## Compared with macOS 27 Golden Gate
+
+Compared by eye and by measuring published screenshots (Six Colors and MacStories reviews, September 2026), not a real Mac.
+
+Fixed after comparing: dock icon size and spacing, dividers between pinned, open and bin, soft shadows, a marked title for the open menu, sliding between menus, menu text position, a clearer dock than menus, dark tiles behind white icons.
+
+Still different:
+
+- Windows keep Windows' own title bars and buttons, and other programs' File and Edit menus are not in the bar. Both need code injected into other programs.
+- The font is Segoe UI, not Apple's San Francisco, which is licensed for Apple platforms.
+- The glass blurs and tints but does not bend light at the edges like Liquid Glass.
+- Third-party icons sit on white tiles. macOS shows redesigned icons where the maker supplies one.
+- Control center, notifications and the lock screen are Windows' own.
+- No Siri, no window previews, and dock icons cannot be dragged. Their order is in `pins.txt`.
+
+## Windows settings changed
+
+- Off: silent app installs, tips, suggestions, ads in Start and File Explorer, the "finish setting up" screen, the advertising ID (15 values, listed in `tools/common.ps1`).
+- Wallpaper: was `C:\WINDOWS\Web\Wallpaper\ThemeA\img20.jpg`, now our own `dunes-dark.png`.
+- Added: a `mac-shell` startup entry for this user.
+- Undo all of it: `.\uninstall.ps1`.
+
+Changed earlier, at your request: MongoDB starts manually (undo as admin: `Set-Service MongoDB -StartupType Automatic`) and Acer's usage-data program is uninstalled.
+
+## Needs an administrator, so not done
+
+- Samsung Magician startup, the Google Play Games service, unused VPN services (WARP, Tailscale, Windscribe), Acer Jumpstart and Planet9.
+- The Acer task "Software Update Application" runs with high rights and points to a missing file in a folder that normal users can create. Disabling it closes that hole.
+- Two Acer services seem to leak handles. Restarting Windows resets them.
+
+## Not checked
+
+- Starting after a real restart or sign-in. The startup entry is in place, and the same program was started through Explorer successfully.
+- Real games and anti-cheat software. mac-shell injects nothing, and a full-screen test window worked.
+- A second monitor, waking from sleep, and the Sleep, Restart and Shut Down menu items.
+- Use by hand: apart from the Alt+Space key press, the tests sent mouse and key messages to our own windows.
