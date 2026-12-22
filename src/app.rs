@@ -69,10 +69,10 @@ impl App {
     pub fn corner(&self) -> f32 {
         self.cfg().n("look.corner", 20.0, 0.0, 40.0) * self.scale
     }
-    pub fn tint(&self, g: &Glass) -> Result<()> {
+    pub fn tint(&self, g: &Glass, strength: f32) -> Result<()> {
         let k = self.cfg().n("look.glass", 0.35, 0.0, 1.0);
         // With transparency effects off there is no blur to look through, so use a solid panel.
-        let a = if sys::transparency() { (60.0 + 170.0 * k) as u8 } else { 250 };
+        let a = if sys::transparency() { ((60.0 + 170.0 * k) * strength).min(255.0) as u8 } else { 250 };
         if self.light() { g.set_tint(a, 246, 246, 250) } else { g.set_tint(a, 30, 30, 34) }
     }
     pub fn entry(&self, h: HWND) -> Option<Entry> {

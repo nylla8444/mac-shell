@@ -30,6 +30,7 @@ use windows::{
 const TICK: usize = 1;
 const SETTLE: usize = 2;
 const CATALOG: u32 = WM_APP + 1;
+pub const REFRESH: u32 = WM_APP + 3;
 const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 const MAIN: PCWSTR = w!("mac-shell main");
 
@@ -123,6 +124,7 @@ impl win::Win for Main {
                     let _ = d.reload();
                 }
             }
+            REFRESH => refresh(),
             WM_HOTKEY => toggle_search(),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;

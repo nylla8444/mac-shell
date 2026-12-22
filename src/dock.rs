@@ -72,13 +72,13 @@ struct Size {
 impl Size {
     fn now() -> Self {
         let (c, s) = (app().cfg(), app().scale);
-        let icon = c.n("dock.size", 48.0, 24.0, 96.0) * s;
+        let icon = c.n("dock.size", 40.0, 24.0, 96.0) * s;
         Self {
             icon,
-            pad: (icon * 0.17).round(),
-            space: icon * 0.13,
-            mag: c.n("dock.magnify", 1.45, 1.0, 2.2),
-            gap: c.n("dock.gap", 8.0, 0.0, 40.0) * s,
+            pad: (icon * 0.31).round(),
+            space: icon * 0.25,
+            mag: c.n("dock.magnify", 1.5, 1.0, 2.2),
+            gap: c.n("dock.gap", 6.0, 0.0, 40.0) * s,
             label: 34.0 * s,
         }
     }
@@ -132,7 +132,7 @@ impl Dock {
         self.icons.clear();
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, a.sw, z.height().ceil() as i32)?);
         self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
-        a.tint(&self.glass)?;
+        a.tint(&self.glass, 0.55)?;
         self.reload()?;
         self.cover(self.covered.get());
         Ok(())
@@ -192,14 +192,21 @@ impl Dock {
         self.render()
     }
 
+    /// Tiles that start a new section: open apps that are not pinned, then the recycle bin.
+    fn dividers(&self) -> Vec<usize> {
+        let t = self.tiles.borrow();
+        t.iter().position(|t| !t.pinned).into_iter().chain(t.len().checked_sub(1)).collect()
+    }
+
     /// Icon positions for the current mouse position: (left, size) for every tile, then the glass edges.
     fn place(&self, z: &Size) -> (Vec<(f32, f32)>, f32, f32) {
         let n = self.tiles.borrow().len();
         let step = z.icon + z.space;
-        let split = z.space * 2.0; // room for the divider before the recycle bin
-        let total = n as f32 * step - z.space + split;
+        let split = z.space * 2.0; // room for a divider
+        let cuts = self.dividers();
+        let total = n as f32 * step - z.space + split * cuts.len() as f32;
         let left = (app().sw as f32 - total) / 2.0;
-        let base = |i: usize| left + i as f32 * step + if i + 1 == n { split } else { 0.0 };
+        let base = |i: usize| left + i as f32 * step + split * cuts.iter().filter(|c| **c <= i).count() as f32;
         let g = self.grow.get();
         let Some(m) = self.mouse.get().filter(|_| g > 0.0 && z.mag > 1.0) else {
             return ((0..n).map(|i| (base(i), z.icon)).collect(), left - z.pad, left + total + z.pad);
@@ -211,7 +218,7 @@ impl Dock {
         // Lay the icons out from zero, then shift so the spot under the mouse stays under the mouse.
         let (mut x, mut out, mut under) = (0.0, vec![], None);
         for i in 0..n {
-            if i + 1 == n {
+            if cuts.contains(&i) {
                 x += split;
             }
             let s = size(i);
@@ -237,6 +244,7 @@ impl Dock {
             return Ok(());
         }
         let (pos, l, r) = self.place(&z);
+        let cuts = self.dividers();
         let h = surf.h as f32;
         let slide = (1.0 - self.shown.get()) * (z.plate() + z.gap + 4.0);
         let bottom = h - z.gap + slide;
@@ -264,9 +272,9 @@ impl Dock {
                 if !t.wins.is_empty() {
                     let front = active.as_ref() == Some(&t.entry.id);
                     let q = if front { 2.4 } else { 1.9 } * a.scale;
-                    rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x + s / 2.0, Y: bottom - z.pad * 0.46 }, radiusX: q, radiusY: q }, &dot);
+                    rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x + s / 2.0, Y: bottom - z.pad * 0.4 }, radiusX: q, radiusY: q }, &dot);
                 }
-                if i + 1 == tiles.len() {
+                if cuts.contains(&i) {
                     let lx = (x - z.space * 1.5).round();
                     rt.FillRectangle(&rect(lx, top + z.pad * 1.6, lx + 1.0, bottom - z.pad * 1.6), &brush(rt, a.ink(0.22))?);
                 }
@@ -481,7 +489,9 @@ impl Win for Dock {
             WM_TIMER if w.0 == FRAME => self.frame(),
             WM_LBUTTONUP => {
                 self.mouse.set(Some(lo(l) as f32));
-                if let Some(i) = self.hit() {
+                if app().menu().open.get() {
+                    app().menu().close();
+                } else if let Some(i) = self.hit() {
                     self.click(i);
                 }
             }

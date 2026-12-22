@@ -61,12 +61,16 @@ pub struct Menu {
     hover: Cell<Option<usize>>,
     pos: Cell<(i32, i32)>,
     pub open: Cell<bool>,
-    closed_at: Cell<u64>,
 }
 
 const ROW: f32 = 25.0;
 const LINE: f32 = 11.0;
 const PAD: f32 = 6.0;
+
+/// Left edge of the text. Check marks need room only when there are any.
+fn indent(items: &[Item]) -> f32 {
+    if items.iter().any(|i| i.on) { 25.0 } else { 16.0 }
+}
 
 impl Menu {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
@@ -78,26 +82,21 @@ impl Menu {
             hover: Cell::new(None),
             pos: Cell::new((0, 0)),
             open: Cell::new(false),
-            closed_at: Cell::new(0),
         });
         attach(m.hwnd, m.clone());
         Ok(m)
-    }
-
-    /// True just after closing, so clicking the same button again closes the menu instead of reopening it.
-    pub fn just_closed(&self) -> bool {
-        unsafe { windows::Win32::System::SystemInformation::GetTickCount64() - self.closed_at.get() < 200 }
     }
 
     pub fn show(&self, at: At, items: Vec<Item>) -> Result<()> {
         let a = app();
         let s = a.scale;
         let f = a.gfx.font(13.0 * s, 400)?;
+        let indent = indent(&items);
         let mut w: f32 = 170.0 * s;
         let mut h = 2.0 * PAD * s;
         for i in &items {
             let tw = text_width(&a.gfx, &f, &i.label)? + if i.detail.is_empty() { 0.0 } else { text_width(&a.gfx, &f, &i.detail)? + 28.0 * s };
-            w = w.max(tw + 48.0 * s);
+            w = w.max(tw + (indent + 24.0) * s);
             h += if i.is_line() { LINE } else { ROW } * s;
         }
         let (w, h) = (w.ceil() as i32, h.ceil() as i32);
@@ -111,7 +110,7 @@ impl Menu {
         self.hover.set(None);
         self.pos.set((x, y));
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
-        a.tint(&self.glass)?;
+        a.tint(&self.glass, 1.0)?;
         self.glass.place(x, y, w, h, a.corner() * 0.6)?;
         self.render()?;
         self.open.set(true);
@@ -127,12 +126,14 @@ impl Menu {
 
     pub fn close(&self) {
         if self.open.replace(false) {
-            self.closed_at.set(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() });
             self.glass.show(false);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             *self.surf.borrow_mut() = None; // free the pixels while the menu is closed
+            unsafe {
+                let _ = PostMessageW(Some(app().main), crate::REFRESH, WPARAM(0), LPARAM(0)); // the bar unmarks its title
+            }
         }
     }
 
@@ -151,6 +152,7 @@ impl Menu {
             let f = a.gfx.font(13.0 * s, 400)?;
             let tick = a.gfx.icon_font(10.0 * s)?;
             let mut y = PAD * s;
+            let indent = indent(&self.items.borrow());
             for (n, i) in self.items.borrow().iter().enumerate() {
                 let w = surf.w as f32;
                 if i.is_line() {
@@ -174,8 +176,8 @@ impl Menu {
                 if i.on {
                     text(rt, &tick, "\u{E73E}", row(9.0 * s, 24.0 * s), main, Align::Left);
                 }
-                text(rt, &f, &i.label, row(24.0 * s, w - 14.0 * s), main, Align::Left);
-                text(rt, &f, &i.detail, row(24.0 * s, w - 14.0 * s), if hot { &white } else { &soft }, Align::Right);
+                text(rt, &f, &i.label, row(indent * s, w - 14.0 * s), main, Align::Left);
+                text(rt, &f, &i.detail, row(indent * s, w - 14.0 * s), if hot { &white } else { &soft }, Align::Right);
                 y += ROW * s;
             }
             Ok(())
@@ -218,10 +220,6 @@ impl Menu {
             self.close();
             f();
         }
-    }
-
-    pub fn labels(&self) -> Vec<String> {
-        self.items.borrow().iter().map(|i| i.label.clone()).collect()
     }
 }
 

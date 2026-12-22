@@ -11,7 +11,7 @@ use windows::{
         Foundation::*,
         Graphics::Dwm::*,
         System::WinRT::{Composition::ICompositorDesktopInterop, *},
-        UI::WindowsAndMessaging::*,
+        UI::{HiDpi::GetDpiForSystem, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -39,6 +39,11 @@ impl Compose {
 pub struct Glass {
     pub hwnd: HWND,
     _target: DesktopWindowTarget,
+    base: ContainerVisual,
+    shade: LayerVisual,
+    shape: ShapeVisual,
+    shape_geo: CompositionRoundedRectangleGeometry,
+    margin: f32, // room around the glass for its shadow
     root: ContainerVisual,
     blur: SpriteVisual,
     tint: SpriteVisual,
@@ -95,8 +100,26 @@ impl Glass {
             root.Children()?.InsertAtTop(&tint)?;
             let geo = c.comp.CreateRoundedRectangleGeometry()?;
             root.SetClip(&c.comp.CreateGeometricClipWithGeometry(&geo)?)?;
-            target.SetRoot(&root)?;
-            Ok(Self { hwnd, _target: target, root, blur, tint, tint_brush, geo })
+            // A soft shadow below the glass. The blurred picture is opaque, so the shadow only shows around it.
+            let k = GetDpiForSystem() as f32 / 96.0;
+            let shape = c.comp.CreateShapeVisual()?;
+            let shape_geo = c.comp.CreateRoundedRectangleGeometry()?;
+            let fill = c.comp.CreateSpriteShapeWithGeometry(&shape_geo)?;
+            // The shadow is as strong as the shape is solid. Its own opacity setting changed nothing in tests.
+            fill.SetFillBrush(&c.comp.CreateColorBrushWithColor(Color { A: 72, R: 0, G: 0, B: 0 })?)?;
+            shape.Shapes()?.Append(&fill)?;
+            let shadow = c.comp.CreateDropShadow()?;
+            shadow.SetBlurRadius(30.0 * k)?;
+            shadow.SetOffset(Vector3 { X: 0.0, Y: 7.0 * k, Z: 0.0 })?;
+            shadow.SetSourcePolicy(CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
+            let shade = c.comp.CreateLayerVisual()?;
+            shade.SetShadow(&shadow)?;
+            shade.Children()?.InsertAtTop(&shape)?;
+            let base = c.comp.CreateContainerVisual()?;
+            base.Children()?.InsertAtTop(&shade)?;
+            base.Children()?.InsertAtTop(&root)?;
+            target.SetRoot(&base)?;
+            Ok(Self { hwnd, _target: target, base, shade, shape, shape_geo, margin: (36.0 * k).round(), root, blur, tint, tint_brush, geo })
         }
     }
 
@@ -104,22 +127,31 @@ impl Glass {
         self.tint_brush.SetColor(Color { A: a, R: r, G: g, B: b })
     }
 
+    /// Puts the glass at this spot on the screen. The window is larger, to leave room for the shadow.
     pub fn place(&self, x: i32, y: i32, w: i32, h: i32, radius: f32) -> Result<()> {
-        let size = Vector2 { X: w as f32, Y: h as f32 };
+        let m = self.margin as i32;
+        let size = Vector2 { X: (w + 2 * m) as f32, Y: (h + 2 * m) as f32 };
+        self.base.SetSize(size)?;
         self.root.SetSize(size)?;
-        self.root.SetOffset(Vector3 { X: 0.0, Y: 0.0, Z: 0.0 })?;
         self.blur.SetSize(size)?;
         self.tint.SetSize(size)?;
-        self.geo.SetSize(size)?;
-        self.geo.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
+        self.shape(0.0, 0.0, w as f32, h as f32, radius)?;
         unsafe {
-            SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)
+            SetWindowPos(self.hwnd, None, x - m, y - m, w + 2 * m, h + 2 * m, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)
         }
     }
 
-    /// Moves only the visible piece of glass inside its window.
+    /// Changes only the visible piece of glass, measured from where `place` put it.
     pub fn shape(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Result<()> {
-        self.geo.SetOffset(Vector2 { X: x, Y: y })?;
+        // The shadow is cast by a layer of its own, one pixel smaller so its edge never shows.
+        // The layer itself has to move: Windows draws it in the wrong place when only its content moves.
+        let (inner, r) = (Vector2 { X: w - 2.0, Y: h - 2.0 }, (radius - 1.0).max(0.0));
+        self.shade.SetOffset(Vector3 { X: x + self.margin + 1.0, Y: y + self.margin + 1.0, Z: 0.0 })?;
+        self.shade.SetSize(inner)?;
+        self.shape.SetSize(inner)?;
+        self.shape_geo.SetSize(inner)?;
+        self.shape_geo.SetCornerRadius(Vector2 { X: r, Y: r })?;
+        self.geo.SetOffset(Vector2 { X: x + self.margin, Y: y + self.margin })?;
         self.geo.SetSize(Vector2 { X: w, Y: h })?;
         self.geo.SetCornerRadius(Vector2 { X: radius, Y: radius })
     }
@@ -129,9 +161,4 @@ impl Glass {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
     }
-
-    pub fn opacity(&self, o: f32) {
-        let _ = self.root.SetOpacity(o);
-    }
 }
-

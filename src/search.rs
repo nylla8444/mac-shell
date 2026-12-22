@@ -100,7 +100,7 @@ impl Search {
         let (x, y) = ((a.sw - w) / 2, (a.sh as f32 * 0.19) as i32);
         *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
         self.glass.place(x, y, w, h, 0.0)?;
-        a.tint(&self.glass)?;
+        a.tint(&self.glass, 1.0)?;
         self.open.set(true);
         self.update()?;
         self.glass.show(true);

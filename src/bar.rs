@@ -16,7 +16,7 @@ use windows::{
         Foundation::*,
         Graphics::{Direct2D::*, Dwm::*, Gdi::*},
         System::{Power::SetSuspendState, Shutdown::LockWorkStation},
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -36,11 +36,17 @@ pub enum Zone {
     Clock,
 }
 
+impl Zone {
+    fn has_menu(self) -> bool {
+        !matches!(self, Zone::Search | Zone::Control | Zone::Clock)
+    }
+}
+
 pub struct Bar {
     pub hwnd: HWND,
     surf: RefCell<Option<Surface>>,
     zones: RefCell<Vec<(f32, f32, Zone)>>,
-    hover: Cell<Option<Zone>>,
+    opened: Cell<Option<Zone>>, // whose menu is showing
     drawn: RefCell<String>,
     white: Cell<bool>,
     y: Cell<i32>,
@@ -52,7 +58,7 @@ impl Bar {
             hwnd: create(w!("mac-shell bar"), false)?,
             surf: Default::default(),
             zones: Default::default(),
-            hover: Cell::new(None),
+            opened: Cell::new(None),
             drawn: Default::default(),
             white: Cell::new(true),
             y: Cell::new(0),
@@ -105,8 +111,9 @@ impl Bar {
         if c.b("bar.show_ram", false) {
             stats += &format!("{}RAM {}%", if stats.is_empty() { "" } else { "   " }, sys::memory().0);
         }
+        let marked = self.opened.get().filter(|_| a.menu().open.get());
         // Only redraw when something visible changed.
-        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{vol:?}|{stats}|{:?}|{}", self.hover.get(), self.white.get());
+        let key = format!("{name}|{clock}|{bat:?}|{net:?}|{vol:?}|{stats}|{marked:?}|{}", self.white.get());
         if *self.drawn.borrow() == key {
             return Ok(());
         }
@@ -120,13 +127,13 @@ impl Bar {
             let ink = brush(rt, rgba(v, v, v, 0.96))?;
             let faint = brush(rt, rgba(v, v, v, 0.45))?;
             let pill = brush(rt, rgba(v, v, v, 0.18))?;
-            let shade = brush(rt, rgba(0.0, 0.0, 0.0, if self.white.get() { 0.14 } else { 0.012 }))?;
+            let shade = brush(rt, rgba(0.0, 0.0, 0.0, if self.white.get() { 0.10 } else { 0.012 }))?;
             unsafe { rt.FillRectangle(&rect(0.0, 0.0, w, h), &shade) };
             let plain = a.gfx.font(13.0 * s, 500)?;
             let bold = a.gfx.font(13.0 * s, 700)?;
             let sym = a.gfx.icon_font(14.5 * s)?;
             let hot = |z: Zone, l: f32, r: f32| {
-                if self.hover.get() == Some(z) {
+                if marked == Some(z) {
                     unsafe {
                         rt.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT { rect: rect(l, 3.0 * s, r, h - 3.0 * s), radiusX: 6.0 * s, radiusY: 6.0 * s },
@@ -203,9 +210,6 @@ impl Bar {
 
     pub fn click(&self, z: Zone) -> Result<()> {
         let a = app();
-        if a.menu().just_closed() {
-            return Ok(());
-        }
         let x = self.zones.borrow().iter().find(|i| i.2 == z).map_or(0.0, |i| i.0) as i32;
         let at = At::Below(x, self.y.get() + self.surf.borrow().as_ref().map_or(0, |s| s.h) + (4.0 * a.scale) as i32);
         let items = match z {
@@ -227,7 +231,9 @@ impl Bar {
             Zone::Control => return win_combo(b'A'), // Windows' own quick settings
             Zone::Clock => return win_combo(b'N'),   // Windows' own notifications and calendar
         };
-        a.menu().show(at, items)
+        a.menu().show(at, items)?;
+        self.opened.set(Some(z));
+        self.refresh()
     }
 }
 
@@ -403,23 +409,19 @@ fn volume_items() -> Vec<Item> {
 }
 
 impl Win for Bar {
-    fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    fn msg(&self, _: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
             WM_MOUSEMOVE => {
-                let z = self.zone_at(lo(l));
-                if self.hover.replace(z) != z {
-                    unsafe {
-                        let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
-                    }
-                    let _ = self.refresh();
+                // With one menu open, moving to another title opens that one.
+                if let Some(z) = self.zone_at(lo(l)).filter(|z| app().menu().open.get() && self.opened.get() != Some(*z) && z.has_menu()) {
+                    let _ = self.click(z);
                 }
             }
-            WM_MOUSELEAVE => {
-                self.hover.set(None);
-                let _ = self.refresh();
-            }
             WM_LBUTTONDOWN => {
-                if let Some(z) = self.zone_at(lo(l)) {
+                let z = self.zone_at(lo(l));
+                let was = self.opened.get().filter(|_| app().menu().open.get());
+                app().menu().close();
+                if let Some(z) = z.filter(|z| was != Some(*z)) {
                     let _ = self.click(z);
                 }
             }
