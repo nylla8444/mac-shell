@@ -5,10 +5,12 @@ mod appbar;
 mod apps;
 mod bar;
 mod cfg;
+mod dock;
 mod gfx;
 mod glass;
 mod menu;
 mod sys;
+mod taskbar;
 mod win;
 
 use app::{App, app};
@@ -38,6 +40,9 @@ pub fn fullscreen(on: bool) {
             let _ = SetWindowPos(b.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
+    if let Some(d) = app().dock.get() {
+        d.cover(on);
+    }
 }
 
 struct Main {
@@ -54,6 +59,9 @@ fn refresh() {
 fn relayout() {
     if let Some(b) = app().bar.get() {
         let _ = b.layout();
+    }
+    if let Some(d) = app().dock.get() {
+        let _ = d.layout();
     }
 }
 
@@ -76,11 +84,20 @@ impl win::Win for Main {
                     let _ = KillTimer(Some(h), SETTLE);
                 }
                 refresh();
+                if let Some(d) = a.dock.get() {
+                    let _ = d.reload();
+                    if taskbar::is_hidden_by_us() {
+                        taskbar::keep_hidden();
+                    }
+                }
             }
             CATALOG => {
                 let c = unsafe { Box::from_raw(l.0 as *mut apps::Catalog) };
                 *a.catalog.borrow_mut() = Rc::new(*c);
                 refresh();
+                if let Some(d) = a.dock.get() {
+                    let _ = d.reload();
+                }
             }
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
@@ -105,6 +122,9 @@ impl win::Win for Main {
                     }
                 }
                 2 => a.menu().close(),
+                3 => if let Some(d) = a.dock.get() { d.pretend(l.0) },
+                4 => if let Some(d) = a.dock.get() { let _ = d.context(l.0 as usize); },
+                5 => if let Some(d) = a.dock.get() { let _ = std::fs::write(cfg::dir().join("dock.txt"), d.describe()); },
                 _ => {}
             },
             _ if m == self.hook => {
@@ -160,11 +180,15 @@ fn run() -> Result<()> {
             power_drops: Cell::new(0),
             menu: Default::default(),
             bar: Default::default(),
+            dock: Default::default(),
         });
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
         if a.cfg().b("bar.enabled", true) {
             let _ = a.bar.set(bar::Bar::new()?);
+        }
+        if a.cfg().b("dock.enabled", true) {
+            let _ = a.dock.set(dock::Dock::new(&a.compose)?);
         }
         relayout();
         let _ = RegisterShellHookWindow(main);
@@ -178,7 +202,30 @@ fn run() -> Result<()> {
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
+        if let Some(d) = a.dock.get() {
+            appbar::release(d.hwnd);
+        }
+        taskbar::restore();
         Ok(())
+    }
+}
+
+/// Watches the real program. After a crash it brings the Windows taskbar back, then starts it again,
+/// and gives up after three crashes within a minute.
+fn guard() -> Result<()> {
+    let mut crashes: Vec<std::time::Instant> = vec![];
+    loop {
+        let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).env("MAC_SHELL_CHILD", "1").status());
+        taskbar::restore();
+        if run.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+        crashes.retain(|t| t.elapsed().as_secs() < 60);
+        crashes.push(std::time::Instant::now());
+        if crashes.len() >= 3 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
 
@@ -186,17 +233,27 @@ fn main() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == "restore") {
+            taskbar::restore(); // works even when nothing is running
+            return Ok(());
+        }
         if let Some(c) = args.first() {
             // Talk to the copy that is already running.
             let n = match c.as_str() {
                 "quit" => 0,
                 "menu" => 1,
                 "close" => 2,
+                "dock-hover" => 3,
+                "dock-menu" => 4,
+                "dock-list" => 5,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
             let h = FindWindowW(w!("MacShellWindow"), MAIN)?;
             return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
+        }
+        if std::env::var_os("MAC_SHELL_CHILD").is_none() {
+            return guard();
         }
         let _one = CreateMutexW(None, false, w!("mac-shell-single"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -205,3 +262,5 @@ fn main() -> Result<()> {
         run()
     }
 }
+
+

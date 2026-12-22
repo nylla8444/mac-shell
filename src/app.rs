@@ -3,6 +3,7 @@ use crate::{
     apps::{self, Catalog, Entry},
     bar::Bar,
     cfg::Cfg,
+    dock::Dock,
     gfx::*,
     glass::{Compose, Glass},
     menu::Menu,
@@ -32,6 +33,7 @@ pub struct App {
     pub power_drops: Cell<u32>, // times the charger cut out since start
     pub menu: OnceCell<Rc<Menu>>,
     pub bar: OnceCell<Rc<Bar>>,
+    pub dock: OnceCell<Rc<Dock>>,
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
@@ -80,3 +82,4 @@ impl App {
         }
     }
 }
+

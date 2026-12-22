@@ -117,6 +117,13 @@ impl Glass {
         }
     }
 
+    /// Moves only the visible piece of glass inside its window.
+    pub fn shape(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Result<()> {
+        self.geo.SetOffset(Vector2 { X: x, Y: y })?;
+        self.geo.SetSize(Vector2 { X: w, Y: h })?;
+        self.geo.SetCornerRadius(Vector2 { X: radius, Y: radius })
+    }
+
     pub fn show(&self, on: bool) {
         unsafe {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
@@ -127,3 +134,4 @@ impl Glass {
         let _ = self.root.SetOpacity(o);
     }
 }
+
