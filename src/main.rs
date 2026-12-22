@@ -1,89 +1,182 @@
+#![windows_subsystem = "windows"]
+//! mac-shell: a light macOS-style menu bar, dock and search box for Windows 11.
+mod app;
+mod appbar;
+mod apps;
+mod bar;
+mod cfg;
 mod gfx;
 mod glass;
+mod menu;
+mod sys;
+mod win;
 
-use gfx::*;
+use app::{App, app};
+use std::{cell::Cell, rc::Rc};
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{Direct2D::*, Gdi::*},
+        System::{Ole::OleInitialize, Threading::*},
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
     core::*,
 };
 
-unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    unsafe {
-        if m == WM_PAINT {
-            // Test pattern: coloured stripes, so blur is easy to see and nothing private is captured.
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(h, &mut ps);
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let cols = [0x3a5cf0u32, 0x2fa8ff, 0x59c734, 0xff7a00, 0xd6563a, 0xaf52de];
-            let mut x = 0;
-            let mut i = 0;
-            while x < rc.right {
-                let b = CreateSolidBrush(COLORREF(cols[i % cols.len()]));
-                FillRect(dc, &RECT { left: x, top: 0, right: x + 48, bottom: rc.bottom }, b);
-                let _ = DeleteObject(b.into());
-                x += 48;
-                i += 1;
-            }
-            let _ = EndPaint(h, &ps);
-            return LRESULT(0);
+const TICK: usize = 1;
+const SETTLE: usize = 2;
+const CATALOG: u32 = WM_APP + 1;
+const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
+const MAIN: PCWSTR = w!("mac-shell main");
+
+pub fn toggle_search() {}
+
+/// A game or video took over the whole screen, or gave it back.
+pub fn fullscreen(on: bool) {
+    let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
+    if let Some(b) = app().bar.get() {
+        unsafe {
+            let _ = SetWindowPos(b.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        DefWindowProcW(h, m, w, l)
     }
 }
 
-fn demo() -> Result<()> {
-    unsafe {
-        let gfx = Gfx::new()?;
-        let compose = glass::Compose::new()?;
-        let hi = register(w!("MacShellTest"), Some(plain))?;
-        let back = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("MacShellTest"),
-            w!("mac-shell test backdrop"),
-            WS_POPUP,
-            300, 400, 1000, 300,
-            None, None, Some(hi), None,
-        )?;
-        let _ = ShowWindow(back, SW_SHOWNOACTIVATE);
-        let g = glass::Glass::new(&compose)?;
-        g.set_tint(70, 245, 245, 250)?;
-        g.place(400, 470, 800, 140, 40.0)?;
-        g.show(true);
-        let top = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("MacShellTest"),
-            w!("mac-shell test content"),
-            WS_POPUP,
-            0, 0, 0, 0,
-            None, None, Some(hi), None,
-        )?;
-        let s = Surface::new(&gfx, top, 800, 140)?;
-        let f = gfx.font(30.0, 600)?;
-        s.draw(|rt| {
-            let edge = brush(rt, rgba(1.0, 1.0, 1.0, 0.55))?;
-            rt.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT { rect: rect(1.0, 1.0, 799.0, 139.0), radiusX: 39.0, radiusY: 39.0 },
-                &edge, 1.5, None,
-            );
-            let ink = brush(rt, rgba(0.05, 0.05, 0.08, 0.95))?;
-            let t: Vec<u16> = "Glass test".encode_utf16().collect();
-            rt.DrawText(&t, &f, &rect(40.0, 48.0, 760.0, 100.0), &ink, D2D1_DRAW_TEXT_OPTIONS_NONE, Default::default());
-            Ok(())
-        })?;
-        s.present(400, 470, 255)?;
-        let _ = ShowWindow(top, SW_SHOWNOACTIVATE);
-        SetTimer(Some(top), 1, 8000, None);
-        let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {
-            if m.message == WM_TIMER && m.hwnd == top {
-                break;
+struct Main {
+    hook: u32,
+    explorer: u32,
+    plugged: Cell<bool>,
+}
+
+fn refresh() {
+    if let Some(b) = app().bar.get() {
+        let _ = b.refresh();
+    }
+}
+fn relayout() {
+    if let Some(b) = app().bar.get() {
+        let _ = b.layout();
+    }
+}
+
+impl win::Win for Main {
+    fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        if !app::ready() {
+            return None;
+        }
+        let a = app();
+        match m {
+            WM_TIMER if w.0 == TICK => {
+                if cfg::stamp() != a.cfg().stamp {
+                    *a.cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+                    relayout();
+                }
+                refresh();
             }
-            DispatchMessageW(&m);
+            WM_TIMER if w.0 == SETTLE => {
+                unsafe {
+                    let _ = KillTimer(Some(h), SETTLE);
+                }
+                refresh();
+            }
+            CATALOG => {
+                let c = unsafe { Box::from_raw(l.0 as *mut apps::Catalog) };
+                *a.catalog.borrow_mut() = Rc::new(*c);
+                refresh();
+            }
+            WM_POWERBROADCAST => {
+                let now = sys::battery().plugged;
+                if self.plugged.replace(now) && !now {
+                    a.power_drops.set(a.power_drops.get() + 1);
+                }
+                refresh();
+            }
+            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED => {
+                if let Some(b) = a.bar.get() {
+                    b.pick_ink();
+                }
+                unsafe { SetTimer(Some(h), SETTLE, 300, None) };
+            }
+            COMMAND => match w.0 {
+                0 => unsafe { PostQuitMessage(0) },
+                1 => {
+                    use bar::Zone::*;
+                    let z = [Logo, App, Go, Window, Battery, Volume, Net];
+                    if let (Some(b), Some(z)) = (a.bar.get(), z.get(l.0 as usize)) {
+                        let _ = b.click(*z);
+                    }
+                }
+                2 => a.menu().close(),
+                _ => {}
+            },
+            _ if m == self.hook => {
+                // A window opened, closed or came to the front.
+                if matches!(w.0 & 0x7fff, 4) {
+                    a.note_active(HWND(l.0 as *mut _));
+                }
+                unsafe { SetTimer(Some(h), SETTLE, 120, None) };
+            }
+            _ if m == self.explorer => relayout(), // Explorer restarted
+            _ => return None,
+        }
+        Some(LRESULT(1))
+    }
+}
+
+/// Reads the app list in the background so the bar appears at once.
+fn load_catalog(main: HWND) {
+    let main = main.0 as isize;
+    std::thread::spawn(move || unsafe {
+        let _ = OleInitialize(None);
+        if let Ok(c) = apps::Catalog::read() {
+            let p = Box::into_raw(Box::new(c));
+            if PostMessageW(Some(HWND(main as *mut _)), CATALOG, WPARAM(0), LPARAM(p as isize)).is_err() {
+                drop(Box::from_raw(p));
+            }
+        }
+    });
+}
+
+fn run() -> Result<()> {
+    unsafe {
+        OleInitialize(None)?;
+        let compose = glass::Compose::new()?;
+        let main = win::create(MAIN, false)?;
+        let m = Rc::new(Main {
+            hook: RegisterWindowMessageW(w!("SHELLHOOK")),
+            explorer: RegisterWindowMessageW(w!("TaskbarCreated")),
+            plugged: Cell::new(sys::battery().plugged),
+        });
+        win::attach(main, m);
+        let a = app::install(App {
+            gfx: gfx::Gfx::new()?,
+            compose,
+            cfg: Rc::new(cfg::Cfg::load()).into(),
+            scale: GetDpiForSystem() as f32 / 96.0,
+            sw: GetSystemMetrics(SM_CXSCREEN),
+            sh: GetSystemMetrics(SM_CYSCREEN),
+            main,
+            active: Default::default(),
+            catalog: Default::default(),
+            cpu: Default::default(),
+            power_drops: Cell::new(0),
+            menu: Default::default(),
+            bar: Default::default(),
+        });
+        let _ = a.menu.set(menu::Menu::new(&a.compose)?);
+        a.note_active(GetForegroundWindow());
+        if a.cfg().b("bar.enabled", true) {
+            let _ = a.bar.set(bar::Bar::new()?);
+        }
+        relayout();
+        let _ = RegisterShellHookWindow(main);
+        load_catalog(main);
+        SetTimer(Some(main), TICK, 2000, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if let Some(b) = a.bar.get() {
+            appbar::release(b.hwnd);
         }
         Ok(())
     }
@@ -92,6 +185,23 @@ fn demo() -> Result<()> {
 fn main() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(c) = args.first() {
+            // Talk to the copy that is already running.
+            let n = match c.as_str() {
+                "quit" => 0,
+                "menu" => 1,
+                "close" => 2,
+                _ => return Ok(()),
+            };
+            let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
+            let h = FindWindowW(w!("MacShellWindow"), MAIN)?;
+            return PostMessageW(Some(h), COMMAND, WPARAM(n), LPARAM(arg));
+        }
+        let _one = CreateMutexW(None, false, w!("mac-shell-single"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+        run()
     }
-    demo()
 }

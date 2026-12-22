@@ -1,0 +1,31 @@
+# mac-shell settings. Save this file and the change shows up within a few seconds.
+
+[look]
+theme = "auto"          # auto (follow Windows), light or dark
+glass = 0.35            # 0 = clear glass, 1 = strongly tinted glass
+corner = 20             # corner roundness of the dock, menus and search box
+
+[bar]
+enabled = true
+height = 28
+text = "auto"           # auto (picks white or black from the wallpaper), white or black
+clock_date = "ddd MMM d"
+clock_time = "h:mm tt"
+show_cpu = false        # adds CPU use to the bar
+show_ram = false        # adds memory use to the bar
+show_battery_percent = true
+
+[dock]
+enabled = true
+size = 48               # icon size
+magnify = 1.45          # icon growth under the mouse, 1 = off
+gap = 8                 # space below the dock
+icon_plates = true      # put every icon on a matching rounded tile
+autohide = false
+hide_windows_taskbar = true
+
+[search]
+enabled = true
+hotkey = "alt+space"
+files = true            # also search files, using the index Windows already keeps
+web = true              # offer a web search as the last result

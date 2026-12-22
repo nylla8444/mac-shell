@@ -5,10 +5,13 @@ Goal: a light macOS 27-style desktop for this PC. Top menu bar, dock and search 
 Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no stress tests, commit every working step.
 
 - [x] Blurred glass without a browser engine or graphics device (measured 5.2 MB private, 2026-12-25)
-- [ ] Menu bar with working menus
+- [x] Menu bar with working menus (tested live 2026-12-25: 14.8 MB private, gives the screen space back on quit)
 - [ ] Dock
 - [ ] Search box
 - [ ] Settings file with live reload
 - [ ] Safe start, crash recovery, install and uninstall scripts
+- [ ] Compare screenshots with macOS 27 Golden Gate, fix what looks off, list what still differs (user asked for this)
 - [ ] Memory and CPU measured with everything running
 - [ ] Morning report (REPORT.md)
+
+
