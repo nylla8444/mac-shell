@@ -1,0 +1,3 @@
+# Keep builds light: this laptop has suspected board damage, so never use every core.
+[build]
+jobs = 4
