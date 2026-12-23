@@ -55,15 +55,19 @@ pub fn show_apps() {
     }
 }
 
-/// Registers the search shortcut from the settings. Another program may already own it.
-fn bind_hotkey(main: HWND) {
+/// Registers the shortcuts from the settings. Another program may already own one of them.
+fn bind_hotkeys(main: HWND) {
     let c = app().cfg();
-    let want = c.s("search.hotkey", "alt+space");
-    unsafe {
-        let _ = UnregisterHotKey(Some(main), 1);
-        let ok = search::hotkey(&want).is_some_and(|(m, k)| RegisterHotKey(Some(main), 1, m, k).is_ok());
-        let _ = std::fs::write(cfg::dir().join("hotkey.txt"), format!("{want}: {}\n", if ok { "ready" } else { "not available, pick another one in config.toml" }));
+    let mut note = String::new();
+    for (n, key, normal) in [(1, "search.hotkey", "alt+space"), (2, "search.apps_hotkey", "alt+a")] {
+        let want = c.s(key, normal);
+        let ok = unsafe {
+            let _ = UnregisterHotKey(Some(main), n);
+            search::hotkey(&want).is_some_and(|(m, k)| RegisterHotKey(Some(main), n, m, k).is_ok())
+        };
+        note += &format!("{want}: {}\n", if ok { "ready" } else { "not available, pick another one in config.toml" });
     }
+    let _ = std::fs::write(cfg::dir().join("hotkey.txt"), note);
 }
 
 /// A game or video took over the whole screen, or gave it back.
@@ -102,7 +106,7 @@ fn relayout() {
 /// Reads the settings file again and rebuilds everything that depends on it.
 pub fn apply_settings() {
     *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
-    bind_hotkey(app().main);
+    bind_hotkeys(app().main);
     relayout();
 }
 
@@ -166,6 +170,7 @@ impl win::Win for Main {
                     d.menu_closed();
                 }
             }
+            WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY => toggle_search(),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
@@ -270,7 +275,7 @@ fn run() -> Result<i32> {
         }
         if a.cfg().b("search.enabled", true) {
             let _ = a.search.set(search::Search::new(&a.compose)?);
-            bind_hotkey(main);
+            bind_hotkeys(main);
         }
         a.look.set((a.light(), sys::transparency()));
         relayout();

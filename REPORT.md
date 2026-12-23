@@ -28,6 +28,10 @@ The dock shook when the mouse crossed a divider, most visibly next to the Recycl
 
 Each icon's place now depends only on its own distance to the mouse. A unit test slides the mouse over the dock in quarter pixels and fails on any jump. 15 unit tests and the same 64 live checks pass on this build.
 
+## Update, same day at about 16:50: Alt+A
+
+Alt+A opens the app grid, and closes it again. While one of the two is open, the other shortcut switches to it. The setting is `apps_hotkey` under `[search]`. Tested with real key presses; `test-search` now has 17 checks.
+
 The numbers and tests further down describe the first version from that morning.
 
 ## What is running now

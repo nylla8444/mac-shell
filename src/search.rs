@@ -87,7 +87,9 @@ impl Search {
     pub fn toggle(&self, grid: bool) -> Result<()> {
         if self.open.get() {
             self.close();
-            return Ok(());
+            if self.grid.get() == grid {
+                return Ok(()); // asked for the same thing again: just close it
+            }
         }
         let a = app();
         a.menu().close();

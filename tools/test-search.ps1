@@ -22,12 +22,12 @@ function Enter-Text($t) { foreach ($c in $t.ToCharArray()) { [void][S.W]::PostMe
 function Key($k) { [void][S.W]::PostMessage($w, 0x100, [IntPtr]$k, [IntPtr]0) }
 function List { & $exe search-list; Start-Sleep -Milliseconds 350; Get-Content "$dir\search.txt" }
 function Shot($n) { if ($Shots) { & "$PSScriptRoot\shot.ps1" -X 440 -Y 190 -W 1040 -H 760 -Out "$Shots\$n.png" } }
-$back = Start-Process pwsh -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds 30" -PassThru -WindowStyle Hidden
+$back = Start-Process pwsh -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds 36" -PassThru -WindowStyle Hidden
 Start-Sleep 3
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
     $w = [S.W]::FindWindow('MacShellWindow', 'mac-shell search')
-    $hk = Get-Content "$dir\hotkey.txt"; Check 'shortcut registered' ($hk -match 'ready') $hk
+    $hk = @(Get-Content "$dir\hotkey.txt"); Check 'both shortcuts registered' (@($hk -match 'ready').Count -eq 2) ($hk -join ', ')
     # the real shortcut, Alt+Space
     foreach ($e in @(0x12, 0), @(0x20, 0), @(0x20, 2), @(0x12, 2)) { [S.W]::keybd_event($e[0], 0, $e[1], [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 700
@@ -41,6 +41,13 @@ try {
     Key 0x1B; Enter-Text 'readme'; Start-Sleep 2; $n = @(List | Where-Object { $_ -like '*Open("?:\\*' }).Count; Check 'finds files' ($n -gt 0) "files: $n"
     Key 0x1B; Enter-Text "a b&c"; Start-Sleep -Milliseconds 500; $l = List; Check 'web search is last and encoded' ($l[-1] -match 'a%20b%26c')
     Key 0x1B; Key 0x1B; Start-Sleep -Milliseconds 400; Check 'Esc closes it' (-not [S.W]::IsWindowVisible($w))
+    # the real shortcut, Alt+A, also from the search box
+    function Alt($k) { foreach ($e in @(0x12, 0), @($k, 0), @($k, 2), @(0x12, 2)) { [S.W]::keybd_event($e[0], 0, $e[1], [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 600 }
+    Alt 0x41; $l = List; Check 'Alt+A shows all apps' ([S.W]::IsWindowVisible($w) -and [S.W]::GetForegroundWindow() -eq $w -and $l[0] -match 'grid=true typed=""') $l[0]
+    Alt 0x41; Check 'Alt+A again closes them' (-not [S.W]::IsWindowVisible($w))
+    Alt 0x20; Alt 0x41; $l = List; Check 'Alt+A switches from search to the apps' ($l[0] -match 'open=true grid=true') $l[0]
+    Alt 0x20; $l = @(List); Check 'and Alt+Space switches back' ($l[0] -match 'open=true grid=false') $l[0]
+    Alt 0x20
     & $exe apps; Start-Sleep 3; $l = List; Check 'the app grid fills' ($l[0] -match 'grid=true.*results=(\d+)' -and [int]$Matches[1] -gt 20) $l[0]; Shot 'search2'
     & $exe apps; Start-Sleep -Milliseconds 400; Check 'closes again' (-not [S.W]::IsWindowVisible($w))
     Check 'no crash happened' ($first -and (Desk) -eq $first)
