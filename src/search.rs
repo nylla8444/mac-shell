@@ -222,7 +222,7 @@ impl Search {
         let left = (full - w) / 2.0;
         let radius = if h > bar { a.corner() * 1.25 } else { bar / 2.0 };
         self.glass.shape(left, 0.0, w, h, radius)?;
-        let mut boxes = vec![];
+        let (mut boxes, mut pics) = (vec![], vec![]);
         surf.draw(|rt| unsafe {
             rt.SetTransform(&Matrix3x2::translation(left, 0.0));
             panel_edge(rt, w, h, radius, light)?;
@@ -255,7 +255,7 @@ impl Search {
                         rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(x + 3.0 * s, y, x + cw - 3.0 * s, y + ch - 4.0 * s), radiusX: 14.0 * s, radiusY: 14.0 * s }, &hot);
                     }
                     self.icons.want(&i.icon, ic as i32);
-                    self.icons.paint(rt, &i.icon, x + (cw - ic) / 2.0, y + 11.0 * s, ic, light)?;
+                    pics.push((&i.icon, left + x + (cw - ic) / 2.0, y + 11.0 * s, ic));
                     text(rt, &f, &shorten(&a.gfx, &f, &i.title, cw - 10.0 * s)?, rect(x + 4.0 * s, y + 80.0 * s, x + cw - 4.0 * s, y + 102.0 * s), &ink, Align::Center);
                     boxes.push((left + x, y, left + x + cw, y + ch, n));
                 }
@@ -271,8 +271,8 @@ impl Search {
                 if i.icon.is_empty() {
                     text(rt, &sym, i.glyph, rect(16.0 * s, y, 48.0 * s, y + row), &ink, Align::Center);
                 } else {
-                    self.icons.want(&i.icon, (ic * 1.5) as i32);
-                    self.icons.paint(rt, &i.icon, 18.0 * s, y + (row - ic) / 2.0, ic, light)?;
+                    self.icons.want(&i.icon, ic as i32);
+                    pics.push((&i.icon, left + 18.0 * s, y + (row - ic) / 2.0, ic));
                 }
                 let detail = shorten(&a.gfx, &d, &i.detail, w * 0.42)?;
                 let dw = text_width(&a.gfx, &d, &detail)?;
@@ -283,6 +283,8 @@ impl Search {
             Ok(())
         })?;
         *self.boxes.borrow_mut() = boxes;
+        let to = surf.canvas();
+        pics.iter().for_each(|p| self.icons.paint(&to, p.0, p.1, p.2, p.3));
         surf.present((a.sw - surf.w) / 2, (a.sh as f32 * 0.19) as i32, 255)
     }
 

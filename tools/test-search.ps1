@@ -8,6 +8,7 @@ Add-Type -Namespace S -Name W -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
 "@
 $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-search-$(Get-Date -Format yyyyMMddHHmmss)"
@@ -16,6 +17,7 @@ New-Item -ItemType Directory $dir | Out-Null
 $env:MAC_SHELL_CONFIG = $dir
 $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
+function Desk { $p = [uint32]0; [void][S.W]::GetWindowThreadProcessId([S.W]::FindWindow('MacShellWindow', 'mac-shell main'), [ref]$p); $p }
 function Enter-Text($t) { foreach ($c in $t.ToCharArray()) { [void][S.W]::PostMessage($w, 0x102, [IntPtr][int]$c, [IntPtr]0) } }
 function Key($k) { [void][S.W]::PostMessage($w, 0x100, [IntPtr]$k, [IntPtr]0) }
 function List { & $exe search-list; Start-Sleep -Milliseconds 350; Get-Content "$dir\search.txt" }
@@ -23,7 +25,7 @@ function Shot($n) { if ($Shots) { & "$PSScriptRoot\shot.ps1" -X 440 -Y 190 -W 10
 $back = Start-Process pwsh -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds 30" -PassThru -WindowStyle Hidden
 Start-Sleep 3
 try {
-    $begin = Get-Date; Start-Process $exe; Start-Sleep 5
+    Start-Process $exe; Start-Sleep 4; $first = Desk
     $w = [S.W]::FindWindow('MacShellWindow', 'mac-shell search')
     $hk = Get-Content "$dir\hotkey.txt"; Check 'shortcut registered' ($hk -match 'ready') $hk
     # the real shortcut, Alt+Space
@@ -41,7 +43,7 @@ try {
     Key 0x1B; Key 0x1B; Start-Sleep -Milliseconds 400; Check 'Esc closes it' (-not [S.W]::IsWindowVisible($w))
     & $exe apps; Start-Sleep 3; $l = List; Check 'the app grid fills' ($l[0] -match 'grid=true.*results=(\d+)' -and [int]$Matches[1] -gt 20) $l[0]; Shot 'search2'
     & $exe apps; Start-Sleep -Milliseconds 400; Check 'closes again' (-not [S.W]::IsWindowVisible($w))
-    Check 'no crash happened' ((Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1).StartTime -lt $begin.AddSeconds(3))
+    Check 'no crash happened' ($first -and (Desk) -eq $first)
     Get-Process mac-shell | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB, working set $([math]::Round($_.WorkingSet64/1MB,1)) MB" }
 } finally { & $exe quit; Start-Sleep 1; if (-not $back.HasExited) { Stop-Process $back -ErrorAction SilentlyContinue } }
 Check 'no process left behind' (-not (Get-Process mac-shell -ErrorAction SilentlyContinue))

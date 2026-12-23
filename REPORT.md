@@ -2,6 +2,23 @@
 
 Everything here was checked on this laptop that morning unless it says otherwise.
 
+## Update, same day at about 16:20
+
+| | Before | Now |
+|---|---|---|
+| Dock pictures per second while the mouse sweeps over it (the screen shows 165) | 123, uneven | 163, even |
+| Longest wait between two pictures | 27 ms | 16 ms |
+| CPU during that sweep | 59% of one core | 22% of one core |
+| Memory after start (private) | 21.0 MB | 12.2 MB |
+| Memory after scrolling through the whole app grid three times | 83.0 MB | 25.7 MB |
+
+- The dock redrew on mouse messages and a slow timer, and drew every shape again each time. It now draws once per screen refresh and only copies finished pictures.
+- **Correction:** the memory figure below (about 40 MB after using the app grid, levels off) was too low. That test never scrolled the grid. The copy in daily use had grown to 93 MB. Windows' icon code was keeping that memory, so it now runs in a helper process that closes about a second after the last icon.
+- New: the dock can hide when it is not used. It is switched on in the settings of this PC.
+- 14 unit tests and 64 live checks pass on this build: taskbar 7, mouse 11, search 13, daily life 8, launch 7, hiding 18 (4 of them with the real mouse).
+
+The numbers and tests further down describe the first version from that morning.
+
 ## What is running now
 
 mac-shell, a 534 KB Rust program: menu bar, dock, search box and app grid in the style of macOS 27. It starts with Windows. The Windows taskbar is hidden while it runs.

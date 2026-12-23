@@ -13,6 +13,8 @@ Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no s
 - [x] Compare screenshots with macOS 27 Golden Gate, fix what looks off, list what still differs (user asked for this)
 - [x] Memory and CPU measured with everything running (tools/measure.ps1: about 22 MB private at start, about 40 MB after using the app grid, 0.1% of one core idle, 16% of one core while the dock animates)
 - [x] Morning report (REPORT.md)
+- [x] Smooth dock at the full 165 pictures per second, less memory after the app grid (tools/test-smooth.ps1, tools/test-memory.ps1)
+- [x] Dock hiding with a menu switch (tools/test-hide.ps1, 18 of 18)
 
 
 

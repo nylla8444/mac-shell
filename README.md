@@ -26,7 +26,8 @@ Open `%USERPROFILE%\.config\mac-shell\config.toml`, or choose **Customize This D
 | `bar.height`, `bar.text`, `bar.clock_date`, `bar.clock_time` | size, text colour and clock format |
 | `bar.show_cpu`, `bar.show_ram`, `bar.show_battery_percent` | extra readouts |
 | `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space below |
-| `dock.autohide`, `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
+| `dock.autohide`, `dock.autohide_delay` | slide away when not used, and how long the mouse rests at the bottom edge to bring it back |
+| `dock.icon_plates`, `dock.hide_windows_taskbar` | behaviour |
 | `search.hotkey`, `search.files`, `search.web` | shortcut and what is searched |
 
 Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Right-click an icon to keep or remove it.
@@ -36,6 +37,7 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 - **Alt+Space** opens search: apps, sums, Windows settings pages, files and the web.
 - The colourful first dock icon shows all apps.
 - Click a dock icon to open, switch to or minimise an app. Right-click for its windows and to quit it.
+- To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the bottom edge of the screen to bring it back. Windows then get the full height.
 - Scroll on the menu bar to change the volume.
 - Tray icons of other programs: **⌘ menu, Show Windows Taskbar**.
 
@@ -56,4 +58,4 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 
 ## Tests
 
-`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search` and `test-daily`. `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily` and `test-hide` (`-Mouse` also moves the real mouse). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.

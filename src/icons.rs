@@ -5,12 +5,15 @@ use crate::{
     gfx::*,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
+    io::{self, Read, Write},
+    process::{Child, Command, Stdio},
     sync::{
         OnceLock,
-        mpsc::{Sender, channel},
+        mpsc::{RecvTimeoutError, Sender, channel},
     },
+    time::Duration,
 };
 use windows::{
     Win32::{
@@ -38,24 +41,49 @@ struct Art {
 
 pub struct Icons {
     owner: HWND,
-    art: RefCell<HashMap<String, Option<Art>>>,
-    tiles: RefCell<HashMap<String, (f32, ID2D1Bitmap)>>, // finished tiles, drawn once and then only scaled
-    max: Cell<f32>,                                      // largest size a tile is shown at
+    tiles: RefCell<HashMap<String, Tile>>,
+}
+
+/// One finished tile. The original picture is dropped as soon as the tile is drawn.
+#[derive(Default)]
+struct Tile {
+    size: i32, // largest size asked for
+    pic: Option<Sprite>,
 }
 
 type Job = (isize, String, i32);
 
-/// Icons come from disk, so one helper thread loads them and posts the result to the window that asked.
+/// Icons come from disk, so one thread asks for them and posts the result to the window that wants it.
 fn loader() -> &'static Sender<Job> {
     static S: OnceLock<Sender<Job>> = OnceLock::new();
     S.get_or_init(|| {
         let (tx, jobs) = channel::<Job>();
-        std::thread::spawn(move || unsafe {
-            let _ = OleInitialize(None);
-            for (to, id, px) in jobs {
-                let r = Box::into_raw(Box::new((id.clone(), apps::icon(&id, px))));
-                if PostMessageW(Some(HWND(to as *mut _)), LOADED, WPARAM(0), LPARAM(r as isize)).is_err() {
-                    drop(Box::from_raw(r));
+        std::thread::spawn(move || {
+            let mut helper: Option<Helper> = None;
+            loop {
+                let next = if helper.is_some() { jobs.recv_timeout(Duration::from_secs(1)) } else { jobs.recv().map_err(Into::into) };
+                let (to, id, px) = match next {
+                    Ok(j) => j,
+                    Err(RecvTimeoutError::Timeout) => {
+                        helper = None;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                let mut pic = None;
+                for _ in 0..2 {
+                    // A broken icon handler can only take the helper down. Try once more with a new one.
+                    match helper.take().map_or_else(Helper::start, Ok).and_then(|mut h| h.ask(&id, px).map(|p| (h, p))) {
+                        Ok((h, p)) => {
+                            (helper, pic) = (Some(h), p);
+                            break;
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                let r = Box::into_raw(Box::new((id, px, pic)));
+                if unsafe { PostMessageW(Some(HWND(to as *mut _)), LOADED, WPARAM(0), LPARAM(r as isize)) }.is_err() {
+                    drop(unsafe { Box::from_raw(r) });
                 }
             }
         });
@@ -63,67 +91,110 @@ fn loader() -> &'static Sender<Job> {
     })
 }
 
+/// Windows' icon code keeps some 50 MB after reading many icons and never returns it. So it runs in a second,
+/// short-lived copy of this program ("mac-shell icons"), and everything is free again once that has closed.
+struct Helper(Child);
+
+impl Helper {
+    fn start() -> io::Result<Self> {
+        Command::new(std::env::current_exe()?).arg("icons").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map(Self)
+    }
+
+    fn ask(&mut self, id: &str, px: i32) -> io::Result<Option<Pixels>> {
+        let (Some(to), Some(from)) = (self.0.stdin.as_mut(), self.0.stdout.as_mut()) else { return Err(io::ErrorKind::BrokenPipe.into()) };
+        writeln!(to, "{px} {id}")?;
+        let mut n = [0; 4];
+        from.read_exact(&mut n)?;
+        let size = u32::from_le_bytes(n);
+        if size == 0 || size > 4096 {
+            return Ok(None);
+        }
+        let mut data = vec![0; (size * size * 4) as usize];
+        from.read_exact(&mut data)?;
+        Ok(Some(Pixels { size, data }))
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The helper's side: one icon per line until the other end closes.
+pub fn serve() {
+    let _ = unsafe { OleInitialize(None) };
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lines().map_while(|l| l.ok()) {
+        let Some((px, id)) = line.split_once(' ') else { continue };
+        let px = px.parse().unwrap_or(64);
+        let sent = match apps::icon(id, px).map(|p| shrink(p, px)) {
+            Some(p) => out.write_all(&p.size.to_le_bytes()).and_then(|_| out.write_all(&p.data)),
+            None => out.write_all(&[0; 4]),
+        };
+        if sent.and_then(|_| out.flush()).is_err() {
+            return;
+        }
+    }
+}
+
 impl Icons {
     pub fn new(owner: HWND) -> Self {
-        Self { owner, art: Default::default(), tiles: Default::default(), max: Cell::new(0.0) }
+        Self { owner, tiles: Default::default() }
     }
 
     pub fn clear(&self) {
-        self.art.borrow_mut().clear();
-        self.tiles.borrow_mut().clear();
+        *self.tiles.borrow_mut() = HashMap::new();
     }
 
-    /// Finished tiles belong to one drawing surface, so a new surface needs new ones.
-    pub fn new_surface(&self) {
-        self.tiles.borrow_mut().clear();
+    /// Asks for every icon again, after the look changed. The old ones stay until the new ones are ready.
+    pub fn renew(&self) {
+        self.tiles.borrow_mut().values_mut().for_each(|t| t.size = 0);
     }
 
+    /// Asks for an icon that will be shown at most `px` pixels large.
     pub fn want(&self, id: &str, px: i32) {
-        self.max.set(px as f32);
-        if id == APPS || id.is_empty() || self.art.borrow().contains_key(id) {
+        let mut tiles = self.tiles.borrow_mut();
+        if tiles.get(id).is_some_and(|t| t.size >= px) {
             return;
         }
-        self.art.borrow_mut().insert(id.into(), None);
-        let _ = loader().send((self.owner.0 as isize, id.into(), px));
+        let t = tiles.entry(id.into()).or_default();
+        t.size = px;
+        if id.is_empty() || id == APPS {
+            t.pic = self.draw(px, id, None).ok();
+        } else {
+            let _ = loader().send((self.owner.0 as isize, id.into(), px));
+        }
     }
 
     /// Takes the picture out of a LOADED message.
     pub fn loaded(&self, l: LPARAM) {
-        let (id, px) = *unsafe { Box::from_raw(l.0 as *mut (String, Option<Pixels>)) };
+        let (id, size, px) = *unsafe { Box::from_raw(l.0 as *mut (String, i32, Option<Pixels>)) };
         // Ignore icons nobody waits for any more, for example after the search window closed.
-        let wanted = self.art.borrow().contains_key(&id);
+        let wanted = self.tiles.borrow().get(&id).is_some_and(|t| t.size == size);
         if let (Some(px), true) = (px, wanted) {
-            let a = Art { pale: is_pale(&px), full: fills_square(&px), px };
-            self.art.borrow_mut().insert(id, Some(a));
+            let art = Art { pale: is_pale(&px), full: fills_square(&px), px };
+            if let Ok(pic) = self.draw(size, &id, Some(&art)) {
+                self.tiles.borrow_mut().insert(id, Tile { size, pic: Some(pic) });
+            }
         }
     }
 
-    pub fn paint(&self, rt: &ID2D1RenderTarget, id: &str, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
-        if id != APPS && !matches!(self.art.borrow().get(id), Some(Some(_))) {
-            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + s, y + s), radiusX: s * 0.225, radiusY: s * 0.225 };
-            unsafe { rt.FillRoundedRectangle(&rr, &brush(rt, app().ink(0.12))?) }; // still loading
-            return Ok(());
-        }
-        if self.tiles.borrow().get(id).is_none_or(|t| t.0 + 1.0 < s) {
-            let n = self.max.get().max(s).ceil();
-            let bmp = unsafe {
-                let own = rt.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: n, height: n }), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
-                own.BeginDraw();
-                own.Clear(None);
-                let r = self.tile(&own.cast()?, id, 0.0, 0.0, n, light);
-                own.EndDraw(None, None)?;
-                r?;
-                own.GetBitmap()?
-            };
-            self.tiles.borrow_mut().insert(id.into(), (n, bmp));
-        }
+    fn draw(&self, n: i32, id: &str, art: Option<&Art>) -> Result<Sprite> {
+        app().gfx.sprite(n, n, |rt| self.tile(rt, id, art, 0.0, 0.0, n as f32, app().light()))
+    }
+
+    pub fn paint(&self, to: &Canvas, id: &str, x: f32, y: f32, s: f32) {
+        self.want("", s.ceil() as i32); // the empty tile stands in while an icon loads
         let tiles = self.tiles.borrow();
-        unsafe { rt.DrawBitmap(&tiles[id].1, Some(&rect(x, y, x + s, y + s)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
-        Ok(())
+        if let Some(p) = tiles.get(id).and_then(|t| t.pic.as_ref()).or(tiles[""].pic.as_ref()) {
+            to.put(p, x, y, s, s);
+        }
     }
 
     /// Draws one finished tile: background, picture and edge.
-    fn tile(&self, rt: &ID2D1RenderTarget, id: &str, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
+    fn tile(&self, rt: &ID2D1RenderTarget, id: &str, art: Option<&Art>, x: f32, y: f32, s: f32, light: bool) -> Result<()> {
         let plates = app().cfg().b("dock.icon_plates", true);
         let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, x + s, y + s), radiusX: s * 0.225, radiusY: s * 0.225 };
         unsafe {
@@ -138,8 +209,10 @@ impl Icons {
                 }
                 return rim(rt, &rr, light);
             }
-            let art = self.art.borrow();
-            let Some(Some(p)) = art.get(id) else { return Ok(()) };
+            let Some(p) = art else {
+                rt.FillRoundedRectangle(&rr, &brush(rt, app().ink(0.12))?); // still loading
+                return Ok(());
+            };
             let n = p.px.size;
             let bmp = &rt.CreateBitmap(
                     D2D_SIZE_U { width: n, height: n },
@@ -170,6 +243,25 @@ impl Icons {
         }
         Ok(())
     }
+}
+
+/// Halves a picture until it is less than twice the size it is needed in. That keeps small icons crisp
+/// and saves memory: Windows often hands out 256 pixels where 60 are shown.
+fn shrink(mut p: Pixels, px: i32) -> Pixels {
+    while p.size >= 2 * px.max(8) as u32 && p.size % 2 == 0 {
+        let (n, h) = (p.size as usize, p.size as usize / 2);
+        let mut d = Vec::with_capacity(h * h * 4);
+        for y in 0..h {
+            for x in 0..h {
+                for c in 0..4 {
+                    let at = |i: usize, j: usize| p.data[((2 * y + j) * n + 2 * x + i) * 4 + c] as u32;
+                    d.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+                }
+            }
+        }
+        p = Pixels { size: h as u32, data: d };
+    }
+    p
 }
 
 /// Bright top edge and dark outline, like a cut piece of glass.
@@ -221,4 +313,17 @@ fn fills_square(p: &Pixels) -> bool {
         }
     }
     hit * 100 >= all * 92 && [(i, i), (n - 1 - i, i), (i, n - 1 - i), (n - 1 - i, n - 1 - i)].iter().filter(|c| solid(c.0, c.1)).count() >= 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_icons_are_made_smaller() {
+        let p = shrink(Pixels { size: 256, data: [10, 20, 30, 40].repeat(256 * 256) }, 60);
+        assert_eq!((p.size, p.data.len()), (64, 64 * 64 * 4));
+        assert_eq!(p.data[..4], [10, 20, 30, 40]);
+        assert_eq!(shrink(p, 60).size, 64); // already small enough
+    }
 }

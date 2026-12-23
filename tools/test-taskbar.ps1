@@ -19,7 +19,7 @@ Check 'taskbar hidden while running' (-not (Bar))
 & $exe quit; Start-Sleep 2
 Check 'taskbar back after quit' ((Bar) -and (Auto) -eq $auto0)
 Start-Process $exe; Start-Sleep 4
-$kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
+$kid = Get-CimInstance Win32_Process -Filter "Name='mac-shell.exe'" | Where-Object { $_.CommandLine -notmatch 'icons' -and (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'mac-shell' }
 Stop-Process -Id $kid.ProcessId -Force; Start-Sleep -Milliseconds 500
 Check 'taskbar back right after a crash' (Bar)
 Start-Sleep 4

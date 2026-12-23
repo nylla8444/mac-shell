@@ -308,6 +308,7 @@ fn logo_items() -> Vec<Item> {
         Item::line(),
         Item::new("System Settings...", || apps::open("ms-settings:")),
         Item::new("App Store...", || apps::open("ms-windows-store:")),
+        Item::new(crate::dock::hiding_label(), crate::dock::toggle_hiding),
         Item::new("Customize This Desktop...", || apps::run("notepad.exe", &format!("\"{}\"", crate::cfg::file().display()))),
         Item::line(),
         Item::new("Task Manager", || apps::run("taskmgr.exe", "")),

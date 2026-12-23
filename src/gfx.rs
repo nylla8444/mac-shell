@@ -1,5 +1,6 @@
 //! Drawing: Direct2D in software mode onto a 32-bit bitmap, shown with a layered window.
 //! No Direct3D device is created, which keeps the memory of this process small.
+use std::{arch::x86_64::*, marker::PhantomData};
 use windows::{
     Win32::{
         Foundation::*,
@@ -61,6 +62,7 @@ pub struct Surface {
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
+    bits: *mut u32,
     rt: ID2D1DCRenderTarget,
 }
 
@@ -93,7 +95,7 @@ impl Surface {
                 ..Default::default()
             })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { hwnd, w, h, dc, bmp, old, rt })
+            Ok(Self { hwnd, w, h, dc, bmp, old, bits: bits as *mut u32, rt })
         }
     }
 
@@ -107,6 +109,14 @@ impl Surface {
             rt.EndDraw(None, None)?;
             r
         }
+    }
+
+    /// The same pixels for copying finished pictures, which is much faster than drawing shapes.
+    pub fn canvas(&self) -> Canvas<'_> {
+        unsafe {
+            let _ = GdiFlush();
+        }
+        Canvas { bits: self.bits, w: self.w, h: self.h, _of: PhantomData }
     }
 
     pub fn present(&self, x: i32, y: i32, alpha: u8) -> Result<()> {
@@ -137,6 +147,126 @@ impl Drop for Surface {
             SelectObject(self.dc, self.old);
             let _ = DeleteObject(self.bmp.into());
             let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// A finished picture with one clear pixel around it, so its edges stay soft at any size and position.
+pub struct Sprite {
+    w: usize,
+    h: usize,
+    px: Vec<u32>,
+}
+
+impl Sprite {
+    pub fn width(&self) -> f32 {
+        (self.w - 2) as f32
+    }
+    pub fn height(&self) -> f32 {
+        (self.h - 2) as f32
+    }
+}
+
+impl Gfx {
+    /// Draws a picture once. After that it only has to be copied.
+    pub fn sprite(&self, w: i32, h: i32, f: impl FnOnce(&ID2D1RenderTarget) -> Result<()>) -> Result<Sprite> {
+        let s = Surface::new(self, HWND::default(), w + 2, h + 2)?;
+        s.draw(|rt| unsafe {
+            rt.SetTransform(&windows_numerics::Matrix3x2::translation(1.0, 1.0));
+            rt.PushAxisAlignedClip(&rect(0.0, 0.0, w as f32, h as f32), D2D1_ANTIALIAS_MODE_ALIASED);
+            let r = f(rt);
+            rt.PopAxisAlignedClip();
+            r
+        })?;
+        let c = s.canvas();
+        let px = unsafe { std::slice::from_raw_parts(c.bits, (s.w * s.h) as usize) }.to_vec();
+        Ok(Sprite { w: s.w as usize, h: s.h as usize, px })
+    }
+}
+
+/// A colour as one pixel, multiplied by its opacity as Windows expects.
+pub fn pixel(c: D2D1_COLOR_F) -> u32 {
+    let v = |x: f32| (x * c.a * 255.0).round() as u32;
+    ((c.a * 255.0).round() as u32) << 24 | v(c.r) << 16 | v(c.g) << 8 | v(c.b)
+}
+
+pub struct Canvas<'a> {
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+    _of: PhantomData<&'a Surface>,
+}
+
+/// Puts `src` (one pixel in the low half, 16 bits per colour) over `*out`.
+#[inline(always)]
+unsafe fn over(out: *mut u32, src: __m128i) {
+    unsafe {
+        let zero = _mm_setzero_si128();
+        let a = _mm_extract_epi16::<3>(src);
+        let keep = _mm_set1_epi16((256 - (a + (a >> 7))) as i16);
+        let old = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*out as i32), zero);
+        let sum = _mm_add_epi16(src, _mm_srli_epi16::<8>(_mm_add_epi16(_mm_mullo_epi16(old, keep), _mm_set1_epi16(128))));
+        *out = _mm_cvtsi128_si32(_mm_packus_epi16(sum, zero)) as u32;
+    }
+}
+
+impl Canvas<'_> {
+    pub fn clear(&self) {
+        unsafe { std::ptr::write_bytes(self.bits, 0, (self.w * self.h) as usize) }
+    }
+
+    /// Replaces a rectangle of whole pixels.
+    pub fn set(&self, l: i32, t: i32, r: i32, b: i32, c: u32) {
+        let (l, r) = (l.clamp(0, self.w), r.clamp(0, self.w));
+        for y in t.max(0)..b.min(self.h) {
+            unsafe { std::slice::from_raw_parts_mut(self.bits.add((y * self.w + l) as usize), (r - l).max(0) as usize) }.fill(c);
+        }
+    }
+
+    /// Puts a see-through colour over a rectangle of whole pixels.
+    pub fn fill(&self, l: i32, t: i32, r: i32, b: i32, c: u32) {
+        for y in t.max(0)..b.min(self.h) {
+            for x in l.max(0)..r.min(self.w) {
+                unsafe { over(self.bits.add((y * self.w + x) as usize), _mm_unpacklo_epi8(_mm_cvtsi32_si128(c as i32), _mm_setzero_si128())) };
+            }
+        }
+    }
+
+    /// Copies a picture, scaled to this size. Positions may lie between pixels, so slow movement stays smooth.
+    pub fn put(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32) {
+        let k = s.width() / w;
+        self.stretch(s, x, y, w, h, |d| d * k);
+    }
+
+    /// Like `put`, but `at` decides which column of the picture is shown at each distance from the left edge.
+    pub fn stretch(&self, s: &Sprite, x: f32, y: f32, w: f32, h: f32, at: impl Fn(f32) -> f32) {
+        let span = |from: f32, len: f32, max: i32| ((from - 1.0).floor() as i32).clamp(0, max)..((from + len + 1.0).ceil() as i32).clamp(0, max);
+        // The spot in the picture, counted with its clear border, as a whole pixel and a rest of up to 128.
+        let spot = |v: f32, n: usize| {
+            let v = (v + 0.5).clamp(0.0, (n - 1) as f32);
+            let i = (v as usize).min(n - 2);
+            (i, ((v - i as f32) * 128.0) as i16)
+        };
+        let cols: Vec<(usize, i16)> = span(x, w, self.w).map(|c| spot(at(c as f32 + 0.5 - x), s.w)).collect();
+        let left = span(x, w, self.w).start;
+        let k = s.height() / h;
+        for row in span(y, h, self.h) {
+            let (j, fy) = spot((row as f32 + 0.5 - y) * k, s.h);
+            unsafe {
+                let zero = _mm_setzero_si128();
+                let (up, down) = (s.px.as_ptr().add(j * s.w), s.px.as_ptr().add((j + 1) * s.w));
+                let mut out = self.bits.add((row * self.w + left) as usize);
+                let fy = _mm_set1_epi16(fy);
+                let mix = |a: __m128i, b: __m128i, f: __m128i| _mm_add_epi16(a, _mm_srai_epi16::<7>(_mm_mullo_epi16(_mm_sub_epi16(b, a), f)));
+                for &(i, fx) in &cols {
+                    let (a, b) = (_mm_loadl_epi64(up.add(i) as *const _), _mm_loadl_epi64(down.add(i) as *const _));
+                    if _mm_cvtsi128_si64(_mm_or_si128(a, b)) != 0 {
+                        let v = mix(_mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(b, zero), fy);
+                        over(out, mix(v, _mm_unpackhi_epi64(v, v), _mm_set1_epi16(fx)));
+                    }
+                    out = out.add(1);
+                }
+            }
         }
     }
 }
@@ -236,4 +366,34 @@ pub fn panel_edge(rt: &ID2D1RenderTarget, w: f32, h: f32, r: f32, light: bool) -
         rt.DrawRoundedRectangle(&round(1.5), &b, 1.0, None);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(n: i32, c: D2D1_COLOR_F) -> (Gfx, Sprite) {
+        let g = Gfx::new().unwrap();
+        let s = g.sprite(n, n, |rt| unsafe { Ok(rt.FillRectangle(&rect(0.0, 0.0, n as f32, n as f32), &brush(rt, c)?)) }).unwrap();
+        (g, s)
+    }
+
+    #[test]
+    fn copies_scales_and_blends() {
+        let (g, red) = solid(8, rgba(1.0, 0.0, 0.0, 1.0));
+        let to = Surface::new(&g, HWND::default(), 40, 40).unwrap();
+        let c = to.canvas();
+        c.clear();
+        let at = |x: usize, y: usize| unsafe { *c.bits.add(y * 40 + x) };
+        c.put(&red, 10.0, 10.0, 16.0, 16.0);
+        assert_eq!((at(18, 18), at(11, 18), at(24, 18)), (0xffff0000, 0xffff0000, 0xffff0000)); // twice the size, with a soft edge
+        assert_eq!((at(8, 18), at(27, 18), at(18, 8)), (0, 0, 0)); // nothing outside
+        c.clear();
+        c.put(&red, 10.5, 10.0, 8.0, 8.0);
+        assert!((120..=135).contains(&(at(10, 14) >> 24)), "half a pixel is half covered, got {:x}", at(10, 14));
+        c.fill(0, 0, 40, 40, pixel(rgba(0.0, 0.0, 1.0, 0.5)));
+        assert_eq!(at(14, 14) >> 24, 0xff); // still solid
+        assert!((at(14, 14) & 0xff).abs_diff(128) <= 1 && (at(14, 14) >> 16 & 0xff).abs_diff(127) <= 1);
+        c.put(&red, -20.0, 35.0, 30.0, 30.0); // partly outside must not crash
+    }
 }

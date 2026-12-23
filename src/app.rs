@@ -65,7 +65,10 @@ impl App {
     }
     /// Text colour on glass.
     pub fn ink(&self, a: f32) -> D2D1_COLOR_F {
-        if self.light() { rgba(0.0, 0.0, 0.0, 0.88 * a) } else { rgba(1.0, 1.0, 1.0, 0.94 * a) }
+        Self::ink_on(self.light(), a)
+    }
+    pub fn ink_on(light: bool, a: f32) -> D2D1_COLOR_F {
+        if light { rgba(0.0, 0.0, 0.0, 0.88 * a) } else { rgba(1.0, 1.0, 1.0, 0.94 * a) }
     }
     pub fn corner(&self) -> f32 {
         self.cfg().n("look.corner", 20.0, 0.0, 40.0) * self.scale

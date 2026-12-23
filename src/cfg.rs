@@ -24,6 +24,36 @@ pub fn stamp() -> Option<SystemTime> {
     fs::metadata(file()).and_then(|m| m.modified()).ok()
 }
 
+/// Changes one setting in the user's file. Everything else, comments included, stays as it is.
+pub fn set(section: &str, key: &str, value: &str) -> std::io::Result<()> {
+    let text = fs::read_to_string(file()).unwrap_or_else(|_| DEFAULT.into());
+    fs::write(file(), with(&text, section, key, value))
+}
+
+fn with(text: &str, section: &str, key: &str, value: &str) -> String {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.lines().map(Into::into).collect();
+    let (mut here, mut head) = (false, None);
+    for (i, line) in lines.iter_mut().enumerate() {
+        let plain = strip_comment(line).trim_start_matches('\u{feff}').trim_end().to_string();
+        if plain.trim().starts_with('[') {
+            here = plain.trim() == format!("[{section}]");
+            head = head.or(here.then_some(i));
+        } else if here && plain.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
+            let rest = &line[plain.len()..]; // spaces and comment
+            let new = format!("{key} = {value}");
+            let pad = if rest.trim().is_empty() { 0 } else { (line.len() - rest.trim_start().len()).saturating_sub(new.len()).max(1) };
+            *line = format!("{new}{}{}", " ".repeat(pad), rest.trim());
+            return lines.join(nl) + nl;
+        }
+    }
+    match head {
+        Some(i) => lines.insert(i + 1, format!("{key} = {value}")),
+        None => lines.extend([String::new(), format!("[{section}]"), format!("{key} = {value}")]),
+    }
+    lines.join(nl) + nl
+}
+
 impl Cfg {
     pub fn load() -> Self {
         let f = file();
@@ -99,6 +129,17 @@ mod tests {
         assert_eq!(c.n("dock.magnify", 1.5, 1.0, 2.5), 2.5);
         assert!(!c.b("dock.autohide", false));
         assert_eq!(c.n("dock.gap", 8.0, 0.0, 40.0), 8.0);
+    }
+
+    #[test]
+    fn changes_one_value_and_keeps_the_rest() {
+        let t = "# mine\r\n[bar]\r\nautohide = 1\r\n[dock]\r\nsize = 40\r\nautohide = false    # hide it\r\n";
+        assert_eq!(with(t, "dock", "autohide", "true"), t.replace("autohide = false    #", "autohide = true     #"));
+        assert_eq!(with("[dock]\nsize = 40\n", "dock", "autohide", "true"), "[dock]\nautohide = true\nsize = 40\n");
+        assert!(Cfg::parse(&with("", "dock", "autohide", "true")).b("dock.autohide", false));
+        let d = with(DEFAULT, "dock", "autohide", "true");
+        assert!(Cfg::parse(&d).b("dock.autohide", false));
+        assert_eq!(d.lines().filter(|l| !DEFAULT.lines().any(|o| o == *l)).count(), 1);
     }
 
     #[test]

@@ -6,14 +6,17 @@ mod apps;
 mod bar;
 mod cfg;
 mod dock;
+mod edge;
 mod find;
 mod gfx;
 mod glass;
 mod icons;
 mod menu;
+mod pace;
 mod search;
 mod sys;
 mod taskbar;
+mod trace;
 mod win;
 
 use app::{App, app};
@@ -96,19 +99,33 @@ fn relayout() {
     }
 }
 
+/// Reads the settings file again and rebuilds everything that depends on it.
+pub fn apply_settings() {
+    *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+    bind_hotkey(app().main);
+    relayout();
+}
+
 impl win::Win for Main {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         if !app::ready() {
             return None;
         }
         let a = app();
+        let _t = trace::Span::new(match m {
+            WM_TIMER if w.0 == TICK => "tick",
+            WM_TIMER => "settle",
+            _ => "other",
+        });
         match m {
+            // The dock is moving: look again as soon as it rests.
+            WM_TIMER if a.dock.get().is_some_and(|d| d.moving()) => unsafe {
+                SetTimer(Some(h), SETTLE, 120, None);
+            },
             WM_TIMER if w.0 == TICK => {
                 a.note_active(unsafe { GetForegroundWindow() });
                 if cfg::stamp() != a.cfg().stamp {
-                    *a.cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
-                    bind_hotkey(h);
-                    relayout();
+                    apply_settings();
                 }
                 refresh();
                 if taskbar::is_hidden_by_us() {
@@ -143,7 +160,12 @@ impl win::Win for Main {
                     let _ = d.reload();
                 }
             }
-            REFRESH => refresh(),
+            REFRESH => {
+                refresh();
+                if let Some(d) = a.dock.get() {
+                    d.menu_closed();
+                }
+            }
             WM_HOTKEY => toggle_search(),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
@@ -174,6 +196,9 @@ impl win::Win for Main {
                 6 => toggle_search(),
                 7 => show_apps(),
                 9 => restart(),
+                10 => if let Some(d) = a.dock.get() { if l.0 >= 0 { d.scripted(l.0 as f32) } else { d.left_alone() } },
+                11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
+                12 => dock::toggle_hiding(),
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -208,6 +233,7 @@ fn load_catalog(main: HWND) {
 fn run() -> Result<i32> {
     unsafe {
         OleInitialize(None)?;
+        trace::init();
         let compose = glass::Compose::new()?;
         let main = win::create(MAIN, false)?;
         let m = Rc::new(Main {
@@ -263,6 +289,7 @@ fn run() -> Result<i32> {
             appbar::release(d.hwnd);
         }
         taskbar::restore();
+        trace::save();
         Ok(msg.wParam.0 as i32)
     }
 }
@@ -296,6 +323,10 @@ fn main() -> Result<()> {
             taskbar::restore(); // works even when nothing is running
             return Ok(());
         }
+        if args.first().is_some_and(|a| a == "icons") {
+            icons::serve(); // started by the running copy, see icons.rs
+            return Ok(());
+        }
         if let Some(c) = args.first() {
             // Talk to the copy that is already running.
             let n = match c.as_str() {
@@ -309,6 +340,9 @@ fn main() -> Result<()> {
                 "apps" => 7,
                 "search-list" => 8,
                 "restart" => 9,
+                "dock-at" => 10,
+                "dock-edge" => 11,
+                "dock-hiding" => 12,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);

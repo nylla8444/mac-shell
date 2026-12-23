@@ -21,7 +21,8 @@ size = 40               # icon size
 magnify = 1.5           # icon growth under the mouse, 1 = off
 gap = 6                 # space below the dock
 icon_plates = true      # put every icon on a matching rounded tile
-autohide = false
+autohide = false        # true = slide away when not used, back when the mouse rests at the bottom edge
+autohide_delay = 100    # how long the mouse rests there first, in milliseconds
 hide_windows_taskbar = true
 
 [search]

@@ -9,6 +9,9 @@ public static class L {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref I i);
+  public struct I { public uint cb, t; }
+  public static long Idle() { var i = new I(); i.cb = 8; GetLastInputInfo(ref i); return unchecked((uint)Environment.TickCount - i.t); }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
@@ -31,6 +34,7 @@ function Click-Tile($name) {
     $first = 0; while ($t[$first] -like '*pinned=true*') { $first++; if ($first -ge $t.Count) { break } }
     $cuts = @($t.Count - 1); if ($first -lt $t.Count) { $cuts += $first }
     $left = (1920 - ($t.Count * 62.5 - 12.5 + 25 * $cuts.Count)) / 2
+    & $exe dock-hover 0; Start-Sleep -Milliseconds 400; & $exe dock-hover -1; Start-Sleep -Milliseconds 230  # a hidden dock has to come out first
     $q = New-Object L+R; [void][L]::GetWindowRect((Win dock), [ref]$q)
     $x = [int]($left + $i * 62.5 + 25 * @($cuts | Where-Object { $_ -le $i }).Count + 25) - $q.L; $y = $q.B - $q.T - 45
     foreach ($m in 0x200, 0x202) { [void][L]::PostMessage((Win dock), $m, [IntPtr]0, [IntPtr](($y -shl 16) -bor $x)); Start-Sleep -Milliseconds 300 }
@@ -45,7 +49,7 @@ try {
     Start-Sleep -Milliseconds 800; [void][L]::PostMessage((Win search), 0x100, [IntPtr]0x0D, [IntPtr]0); Start-Sleep 4
     $app = [L]::FindWindow('ApplicationFrameWindow', 'Calculator'); Check 'Enter in search opens the app in front' ($app -ne 0 -and [L]::GetForegroundWindow() -eq $app)
     $line = Tiles | Where-Object { $_ -like 'Calculator |*' }; Check 'the dock shows it as open' ($line -like '*windows=1') $line
-    Click-Tile 'Calculator'; Check 'clicking its icon minimises it' ([L]::IsIconic($app))
+    $front = [L]::GetForegroundWindow() -eq $app; Click-Tile 'Calculator'; Check 'clicking its icon minimises it' ([L]::IsIconic($app)) "(in front before: $front, last input by a person $([L]::Idle()) ms ago)"
     Click-Tile 'Calculator'; Check 'clicking again brings it back' (-not [L]::IsIconic($app))
 } finally { if ($app -ne 0) { [void][L]::PostMessage($app, 0x10, [IntPtr]0, [IntPtr]0) } }
 Start-Sleep 2; Check 'its icon leaves the dock when it closes' (-not (Tiles | Where-Object { $_ -like 'Calculator |*' }))

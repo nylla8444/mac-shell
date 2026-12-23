@@ -1,14 +1,16 @@
 //! The dock: pinned and running apps on a sheet of glass.
 use crate::{
-    app::app,
+    app::{App, app},
     appbar,
     apps::{self, Entry},
     cfg,
+    edge::Edge,
     gfx::*,
     glass::Glass,
     icons::{self, APPS, BIN, Icons},
     menu::{At, Item},
-    taskbar,
+    pace::Pace,
+    taskbar, trace,
     win::*,
 };
 use std::{
@@ -17,26 +19,20 @@ use std::{
     f32::consts::PI,
     fs,
     rc::Rc,
-
+    time::Instant,
 };
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{
-            Direct2D::*,
-
-        },
-        System::SystemInformation::GetTickCount64,
+        Graphics::Direct2D::*,
         UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
-use windows_numerics::{Matrix3x2, Vector2};
+use windows_numerics::Vector2;
 
-
-
-
-const FRAME: usize = 1;
+const STEP: u32 = WM_APP + 2; // the next screen refresh, see pace.rs
+const LINGER: usize = 1;
 
 struct Tile {
     entry: Entry,
@@ -47,17 +43,40 @@ struct Tile {
 pub struct Dock {
     pub hwnd: HWND,
     pub glass: Glass,
+    edge: Rc<Edge>,
+    pace: Pace,
     surf: RefCell<Option<Surface>>,
     tiles: RefCell<Vec<Tile>>,
     icons: Icons,
-    mouse: Cell<Option<f32>>, // last mouse position, also kept while the icons shrink back
+    art: RefCell<Option<Art>>,
+    aim: Cell<f32>,           // where the mouse really is
+    mouse: Cell<Option<f32>>, // follows it smoothly, also kept while the icons shrink back
     inside: Cell<bool>,
-    grow: Cell<f32>,  // 0 = resting, 1 = fully magnified
-    shown: Cell<f32>, // 1 = on screen, 0 = slid away
+    real: Cell<bool>,    // moved by a person, not by a test
+    waking: Cell<bool>,  // the mouse rests at the bottom edge of the screen
+    linger: Cell<bool>,  // stays a moment after the mouse left
+    held: Cell<bool>,    // its own menu is open
+    grow: Cell<f32>,     // 0 = resting, 1 = fully magnified
+    shown: Cell<f32>,    // 1 = on screen, 0 = slid away
+    visible: Cell<bool>, // the windows are on
     boxes: RefCell<Vec<(f32, f32)>>,
-    bounce: RefCell<HashMap<String, u64>>,
-    last: Cell<u64>,
+    bounce: RefCell<HashMap<String, Instant>>,
+    last: Cell<Instant>,
     covered: Cell<bool>, // a full-screen app is in front
+}
+
+/// Everything besides the icons, drawn once.
+struct Art {
+    plate: Sprite,
+    dot: Sprite,
+    front: Sprite, // dot of the active app
+    radius: f32,
+    labels: HashMap<String, Sprite>,
+}
+
+/// Starts and ends slowly.
+fn ease(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }
 
 struct Size {
@@ -98,17 +117,26 @@ impl Dock {
         let d = Rc::new(Self {
             hwnd,
             glass: Glass::new(c)?,
+            edge: Edge::new()?,
+            pace: Pace::new(hwnd, STEP),
             surf: Default::default(),
             tiles: Default::default(),
             icons: Icons::new(hwnd),
-            mouse: Cell::new(None),
-            inside: Cell::new(false),
-            grow: Cell::new(0.0),
+            art: Default::default(),
+            aim: Default::default(),
+            mouse: Default::default(),
+            inside: Default::default(),
+            real: Default::default(),
+            waking: Default::default(),
+            linger: Default::default(),
+            held: Default::default(),
+            grow: Default::default(),
             shown: Cell::new(1.0),
+            visible: Default::default(),
             boxes: Default::default(),
             bounce: Default::default(),
-            last: Cell::new(0),
-            covered: Cell::new(false),
+            last: Cell::new(Instant::now()),
+            covered: Default::default(),
         });
         attach(hwnd, d.clone());
         Ok(d)
@@ -134,33 +162,92 @@ impl Dock {
         } else {
             appbar::reserve(self.hwnd, false, (z.plate() + z.gap).round() as i32, a.sw, a.sh);
         }
-        self.shown.set(if self.autohide() { 0.0 } else { 1.0 });
-        self.icons.clear();
+        self.icons.renew();
+        *self.art.borrow_mut() = None;
         *self.surf.borrow_mut() = None; // made again by reload, in the right size
         self.glass.place(0, a.sh - z.height() as i32, a.sw, z.height().ceil() as i32, a.corner())?;
         a.tint(&self.glass, 0.55)?;
         self.reload()?;
         self.cover(self.covered.get());
+        self.stay(); // a dock that should hide now slides away in a moment
+        self.animate();
         Ok(())
     }
 
     pub fn cover(&self, on: bool) {
         self.covered.set(on);
-        self.glass.show(!on);
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if on { SW_HIDE } else { SW_SHOWNOACTIVATE });
-        }
-        if !on {
-            self.raise();
-        }
+        let _ = self.edge.show(self.autohide() && !on);
+        self.visible.set(false);
+        self.appear();
     }
 
-    fn raise(&self) {
-        for h in [self.glass.hwnd, self.hwnd] {
-            unsafe {
+    /// Switches the windows on or off. A hidden dock costs nothing, not even its blur.
+    fn appear(&self) {
+        let on = !self.covered.get() && self.shown.get() > 0.0;
+        if on == self.visible.replace(on) && on {
+            return;
+        }
+        self.glass.show(on);
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            for h in [self.edge.hwnd, self.glass.hwnd, self.hwnd].into_iter().filter(|_| on) {
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
+    }
+
+    /// Keeps the dock for a moment after the mouse left, so a slip of the hand does not hide it.
+    fn stay(&self) {
+        if self.autohide() {
+            self.linger.set(true);
+            unsafe { SetTimer(Some(self.hwnd), LINGER, 350, None) };
+        }
+    }
+
+    /// The mouse rests at the bottom edge of the screen, or left it.
+    pub fn edge(&self, on: bool) {
+        if self.waking.replace(on) != on {
+            if !on {
+                self.stay();
+            }
+            self.animate();
+        }
+    }
+
+    pub fn menu_closed(&self) {
+        if self.held.replace(false) {
+            self.stay();
+            self.animate();
+        }
+    }
+
+    /// The mouse is at this screen position over the dock.
+    pub fn moved(&self, x: f32) {
+        self.aim.set(x);
+        if self.grow.get() == 0.0 {
+            self.mouse.set(Some(x));
+        }
+        self.inside.set(true);
+        self.animate();
+    }
+
+    /// Used by tools/test-smooth.ps1: a mouse position that does not come from the real mouse.
+    pub fn scripted(&self, x: f32) {
+        trace::note("sweep", Instant::now(), x);
+        self.real.set(false);
+        self.moved(x);
+    }
+
+    /// Slow work can wait while this is true, so the movement stays smooth.
+    pub fn moving(&self) -> bool {
+        self.pace.on()
+    }
+
+    pub fn left_alone(&self) {
+        self.inside.set(false);
+        self.real.set(false);
+        self.stay();
+        self.animate();
     }
 
     /// Rebuilds the list of apps: pinned ones first, then everything else that is open.
@@ -207,7 +294,6 @@ impl Dock {
         let h = Size::of(0).height().ceil() as i32;
         if self.surf.borrow().as_ref().is_none_or(|s| s.w != w || s.h != h) {
             *self.surf.borrow_mut() = Some(Surface::new(&a.gfx, self.hwnd, w, h)?);
-            self.icons.new_surface();
         }
         Ok(())
     }
@@ -232,7 +318,7 @@ impl Dock {
         let total = n as f32 * step - z.space + split * cuts.len() as f32;
         let left = (app().sw as f32 - total) / 2.0;
         let base = |i: usize| left + i as f32 * step + split * cuts.iter().filter(|c| **c <= i).count() as f32;
-        let g = self.grow.get();
+        let g = ease(self.grow.get());
         let Some(m) = self.mouse.get().filter(|_| g > 0.0 && z.mag > 1.0) else {
             return ((0..n).map(|i| (base(i), z.icon)).collect(), left - z.pad, left + total + z.pad);
         };
@@ -261,6 +347,48 @@ impl Dock {
     }
 
     fn render(&self) -> Result<()> {
+        let t = Instant::now();
+        let r = self.paint();
+        trace::note("frame", t, self.mouse.get().unwrap_or(-1.0));
+        r
+    }
+
+    fn art(&self, z: &Size, w: f32, light: bool) -> Result<Art> {
+        let a = app();
+        let radius = (z.icon * 0.225 + z.pad).max(a.corner()).min(z.plate() / 2.0);
+        let dot = |q: f32| {
+            let n = (q * 2.0).ceil() + 2.0;
+            a.gfx.sprite(n as i32, n as i32, |rt| unsafe {
+                rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: n / 2.0, Y: n / 2.0 }, radiusX: q, radiusY: q }, &brush(rt, App::ink_on(light, 0.75))?);
+                Ok(())
+            })
+        };
+        let (w, h) = (w.ceil(), z.plate());
+        Ok(Art {
+            plate: a.gfx.sprite(w as i32, h as i32, |rt| panel_edge(rt, w, h, radius, light))?,
+            dot: dot(1.9 * a.scale)?,
+            front: dot(2.4 * a.scale)?,
+            radius,
+            labels: HashMap::new(),
+        })
+    }
+
+    fn label(&self, name: &str, light: bool) -> Result<Sprite> {
+        let a = app();
+        let f = a.gfx.font(13.0 * a.scale, 500)?;
+        let (w, h) = ((text_width(&a.gfx, &f, name)? + 22.0 * a.scale).ceil(), (25.0 * a.scale).round());
+        a.gfx.sprite(w as i32, h as i32, |rt| unsafe {
+            let (bg, fg) = if light { (rgba(0.96, 0.96, 0.98, 0.94), rgba(0.0, 0.0, 0.0, 0.88)) } else { (rgba(0.16, 0.16, 0.18, 0.94), rgba(1.0, 1.0, 1.0, 0.94)) };
+            let rr = D2D1_ROUNDED_RECT { rect: rect(0.5, 0.5, w - 0.5, h - 0.5), radiusX: 8.0 * a.scale, radiusY: 8.0 * a.scale };
+            rt.FillRoundedRectangle(&rr, &brush(rt, bg)?);
+            rt.DrawRoundedRectangle(&rr, &brush(rt, App::ink_on(light, 0.18))?, 1.0, None);
+            text(rt, &f, name, rect(0.0, 0.0, w, h), &brush(rt, fg)?, Align::Center);
+            Ok(())
+        })
+    }
+
+    /// Puts finished pictures in their places. No shape or text is drawn here, which keeps a frame short.
+    fn paint(&self) -> Result<()> {
         let (a, z) = (app(), self.size());
         let surf = self.surf.borrow();
         let Some(surf) = surf.as_ref() else { return Ok(()) };
@@ -269,95 +397,110 @@ impl Dock {
             return Ok(());
         }
         let (pos, l, r) = self.place(&z);
-        let cuts = self.dividers();
-        let h = surf.h as f32;
-        let x0 = ((a.sw - surf.w) / 2) as f32;
-        let slide = (1.0 - self.shown.get()) * (z.plate() + z.gap + 4.0);
-        let bottom = h - z.gap + slide;
-        let top = bottom - z.plate();
-        let radius = (z.icon * 0.225 + z.pad).max(a.corner()).min(z.plate() / 2.0);
-        self.glass.shape(l, top, r - l, z.plate(), radius)?;
-        let now = unsafe { GetTickCount64() };
+        let shown = ease(self.shown.get());
+        if shown == 0.0 {
+            *self.boxes.borrow_mut() = pos;
+            return Ok(());
+        }
         let light = a.light();
-        let active = a.entry(a.active.get()).map(|e| e.id);
-        surf.draw(|rt| unsafe {
-            rt.SetTransform(&Matrix3x2::translation(l - x0, top));
-            panel_edge(rt, r - l, z.plate(), radius, light)?;
-            // Nearly invisible fill, so clicks between icons land on the dock.
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(0.0, 0.0, r - l, z.plate()), radiusX: radius, radiusY: radius }, &brush(rt, rgba(0.5, 0.5, 0.5, 0.012))?);
-            rt.SetTransform(&Matrix3x2::translation(-x0, 0.0)); // from here on in screen positions
-            let dot = brush(rt, a.ink(0.75))?;
-            for (i, t) in tiles.iter().enumerate() {
-                let (x, s) = pos[i];
-                let lift = self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| {
-                    let p = (now - b) as f32 / 1000.0;
-                    if p < 1.4 { (p * PI / 0.47).sin().abs() * z.icon * 0.28 * (1.0 - p / 1.6) } else { 0.0 }
-                });
-                let y = bottom - z.pad - s - lift;
-                self.icons.paint(rt, &t.entry.id, x, y, s, light)?;
-                if !t.wins.is_empty() {
-                    let front = active.as_ref() == Some(&t.entry.id);
-                    let q = if front { 2.4 } else { 1.9 } * a.scale;
-                    rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x + s / 2.0, Y: bottom - z.pad * 0.4 }, radiusX: q, radiusY: q }, &dot);
-                }
-                if cuts.contains(&i) {
-                    let lx = (x - z.space * 1.5).round();
-                    rt.FillRectangle(&rect(lx, top + z.pad * 1.6, lx + 1.0, bottom - z.pad * 1.6), &brush(rt, a.ink(0.22))?);
-                }
+        let mut art = self.art.borrow_mut();
+        if art.is_none() {
+            *art = Some(self.art(&z, r - l, light)?);
+        }
+        let art = art.as_mut().expect("just made");
+        let x0 = ((a.sw - surf.w) / 2) as f32;
+        let slide = (1.0 - shown) * (z.plate() + z.gap + 48.0 * a.scale); // far enough to take the shadow along
+        let bottom = surf.h as f32 - z.gap + slide;
+        let top = bottom - z.plate();
+        let t = Instant::now();
+        self.glass.shape(l, top, r - l, z.plate(), art.radius)?;
+        trace::note("glass", t, 0.0);
+        let to = surf.canvas();
+        to.clear();
+        // Windows only sends the mouse to pixels that are not fully clear, so the whole area gets a hint of grey.
+        // The gap below is part of it: the very edge of the screen works too.
+        to.set((l - x0) as i32, top as i32, (r - x0) as i32, surf.h, pixel(rgba(0.5, 0.5, 0.5, 0.012)));
+        // The plate keeps its corners and only stretches in between.
+        let (w, pw, cap) = (r - l, art.plate.width(), art.radius + 2.0);
+        to.stretch(&art.plate, l - x0, top, w, art.plate.height(), |d| if d < cap { d } else if d > w - cap { pw - (w - d) } else { cap + (d - cap) * (pw - 2.0 * cap) / (w - 2.0 * cap) });
+        let cuts = self.dividers();
+        for (i, t) in tiles.iter().enumerate() {
+            let (x, s) = pos[i];
+            let lift = self.bounce.borrow().get(&t.entry.id).map_or(0.0, |b| {
+                let p = b.elapsed().as_secs_f32();
+                if p < 1.4 { (p * PI / 0.47).sin().abs() * z.icon * 0.28 * (1.0 - p / 1.6) } else { 0.0 }
+            });
+            self.icons.paint(&to, &t.entry.id, x - x0, bottom - z.pad - s - lift, s);
+            if !t.wins.is_empty() {
+                let d = if t.wins.contains(&a.active.get()) { &art.front } else { &art.dot };
+                let n = d.width();
+                to.put(d, x - x0 + (s - n) / 2.0, bottom - z.pad * 0.4 - n / 2.0, n, n);
             }
-            if let (true, Some(i)) = (self.inside.get(), self.hit()) {
-                let f = a.gfx.font(13.0 * a.scale, 500)?;
-                let name = &tiles[i].entry.name;
-                let w = text_width(&a.gfx, &f, name)? + 22.0 * a.scale;
-                let (x, s) = pos[i];
-                let cx = (x + s / 2.0).clamp(x0 + w / 2.0 + 4.0, (a.sw as f32 - x0 - w / 2.0 - 4.0).max(x0 + w / 2.0 + 4.0));
-                let b = bottom - z.pad - s - 9.0 * a.scale;
-                let rc = rect(cx - w / 2.0, b - 25.0 * a.scale, cx + w / 2.0, b);
-                let (bg, fg) = if light { (rgba(0.96, 0.96, 0.98, 0.94), rgba(0.0, 0.0, 0.0, 0.88)) } else { (rgba(0.16, 0.16, 0.18, 0.94), rgba(1.0, 1.0, 1.0, 0.94)) };
-                let rr = D2D1_ROUNDED_RECT { rect: rc, radiusX: 8.0 * a.scale, radiusY: 8.0 * a.scale };
-                rt.FillRoundedRectangle(&rr, &brush(rt, bg)?);
-                rt.DrawRoundedRectangle(&rr, &brush(rt, a.ink(0.18))?, 1.0, None);
-                text(rt, &f, name, rc, &brush(rt, fg)?, Align::Center);
+            if cuts.contains(&i) {
+                let lx = (x - x0 - z.space * 1.5).round() as i32;
+                to.fill(lx, (top + z.pad * 1.6) as i32, lx + 1, (bottom - z.pad * 1.6) as i32, pixel(App::ink_on(light, 0.22)));
             }
-            Ok(())
-        })?;
+        }
         *self.boxes.borrow_mut() = pos;
-        surf.present(x0 as i32, a.sh - surf.h, 255)
+        if let (true, Some(i)) = (self.inside.get(), self.hit()) {
+            let name = &tiles[i].entry.name;
+            if !art.labels.contains_key(name) {
+                let s = self.label(name, light)?;
+                art.labels.insert(name.clone(), s);
+            }
+            let (s, b) = (&art.labels[name], self.boxes.borrow()[i]);
+            let (w, h) = (s.width(), s.height());
+            let x = (b.0 + b.1 / 2.0 - x0 - w / 2.0).clamp(4.0, (surf.w as f32 - w - 4.0).max(4.0));
+            to.put(s, x.round(), (bottom - z.pad - b.1 - 9.0 * a.scale - h).round(), w, h);
+        }
+        let t = Instant::now();
+        let r = surf.present(x0 as i32, a.sh - surf.h, 255);
+        trace::note("present", t, 0.0);
+        r
     }
 
     fn hit(&self) -> Option<usize> {
-        let m = self.mouse.get()?;
+        let m = self.aim.get();
         let sp = self.size().space / 2.0;
         self.boxes.borrow().iter().position(|b| m >= b.0 - sp && m < b.0 + b.1 + sp)
     }
 
     fn animate(&self) {
-        unsafe {
-            self.last.set(GetTickCount64());
-            SetTimer(Some(self.hwnd), FRAME, 15, None);
+        if !self.pace.set(true) {
+            self.last.set(Instant::now());
         }
     }
 
-    /// One animation step. The timer stops as soon as nothing moves, so an idle dock costs nothing.
-    fn frame(&self) {
-        let now = unsafe { GetTickCount64() };
-        let dt = (now - self.last.replace(now)) as f32 / 130.0;
-        let toward = |v: f32, t: f32| if v < t { (v + dt).min(t) } else { (v - dt).max(t) };
-        let want = if self.inside.get() { 1.0 } else { 0.0 };
-        self.grow.set(toward(self.grow.get(), want));
-        let open = app().menu().open.get();
-        let show = if !self.autohide() || self.inside.get() || open { 1.0 } else { 0.0 };
-        self.shown.set(toward(self.shown.get(), show));
-        self.bounce.borrow_mut().retain(|_, t| now - *t < 1400);
-        if self.grow.get() == want && self.shown.get() == show && self.bounce.borrow().is_empty() {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), FRAME);
-            }
+    /// One animation step. The ticks stop as soon as nothing moves, so an idle dock costs nothing.
+    fn step(&self) {
+        let now = Instant::now();
+        let ms = ((now - self.last.replace(now)).as_secs_f32() * 1000.0).min(40.0);
+        let toward = |v: f32, t: f32, time: f32| if v < t { (v + ms / time).min(t) } else { (v - ms / time).max(t) };
+        let inside = self.inside.get();
+        let mut p = POINT::default();
+        if inside && self.real.get() && unsafe { GetCursorPos(&mut p) }.is_ok() && p.y >= app().sh - self.surf.borrow().as_ref().map_or(0, |s| s.h) {
+            self.aim.set(p.x as f32); // newer than the last mouse message
+        }
+        // The mouse reports less often than the screen refreshes. Following it softly hides that.
+        let x = self.mouse.get().map(|m| {
+            let left = (self.aim.get() - m) * (-ms / 14.0).exp();
+            if left.abs() < 0.1 { self.aim.get() } else { self.aim.get() - left }
+        });
+        self.mouse.set(x);
+        let want = if inside { 1.0 } else { 0.0 };
+        self.grow.set(toward(self.grow.get(), want, 150.0));
+        let show = if !self.autohide() || inside || self.waking.get() || self.linger.get() || self.held.get() { 1.0 } else { 0.0 };
+        self.shown.set(toward(self.shown.get(), show, 230.0));
+        self.bounce.borrow_mut().retain(|_, t| t.elapsed().as_millis() < 1400);
+        let still = x.is_none_or(|x| x == self.aim.get()) && self.grow.get() == want && self.shown.get() == show && self.bounce.borrow().is_empty();
+        if still {
+            self.pace.set(false);
             if want == 0.0 {
                 self.mouse.set(None);
             }
         }
         let _ = self.render();
+        self.appear();
     }
 
     pub fn click(&self, i: usize) {
@@ -376,10 +519,18 @@ impl Dock {
             None if !wins.is_empty() => apps::activate(wins[0]),
             None => {
                 apps::open(&id);
-                self.bounce.borrow_mut().insert(id, unsafe { GetTickCount64() });
+                self.bounce.borrow_mut().insert(id, Instant::now());
                 self.animate();
             }
         }
+    }
+
+    /// The menu of the dock itself, for the empty space between icons.
+    fn own_menu(&self) -> Result<()> {
+        let (a, z) = (app(), self.size());
+        self.held.set(true);
+        let y = a.sh - (z.gap + z.plate() + 8.0 * a.scale) as i32;
+        a.menu().show(At::Above(self.aim.get() as i32, y), vec![Item::new(hiding_label(), toggle_hiding), Item::line(), Item::new("Dock Settings...", edit_settings)])
     }
 
     pub fn context(&self, i: usize) -> Result<()> {
@@ -402,7 +553,8 @@ impl Dock {
         } else if id == APPS {
             v.push(Item::new("Applications Folder", || apps::open("shell:AppsFolder")));
             v.push(Item::new(if taskbar::is_hidden_by_us() { "Show Windows Taskbar" } else { "Hide Windows Taskbar" }, taskbar::toggle));
-            v.push(Item::new("Dock Settings...", || apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display()))));
+            v.push(Item::new(hiding_label(), toggle_hiding));
+            v.push(Item::new("Dock Settings...", edit_settings));
         } else {
             let o = id.clone();
             v.push(Item::new(if t.wins.is_empty() { "Open" } else { "New Window" }, move || apps::open(&o)));
@@ -429,20 +581,38 @@ impl Dock {
         }
         drop(tiles);
         let (x, s) = self.boxes.borrow()[i];
+        self.held.set(true);
         a.menu().show(At::Above((x + s / 2.0) as i32, a.sh - (z.gap + z.pad + s + 10.0 * a.scale) as i32), v)
     }
 
     /// Used by the tests: pretend the mouse is over icon `i`, or away when negative.
     pub fn pretend(&self, i: isize) {
         let b = self.boxes.borrow().get(i.max(0) as usize).copied();
-        if i >= 0 { self.mouse.set(b.map(|b| b.0 + b.1 / 2.0)) }
-        self.inside.set(i >= 0);
-        self.animate();
+        match b.filter(|_| i >= 0) {
+            Some(b) => self.moved(b.0 + b.1 / 2.0),
+            None => self.left_alone(),
+        }
     }
 
     pub fn describe(&self) -> String {
         self.tiles.borrow().iter().map(|t| format!("{} | {} | pinned={} | windows={}", t.entry.name, t.entry.id, t.pinned, t.wins.len())).collect::<Vec<_>>().join("\n")
     }
+}
+
+pub fn hiding_label() -> &'static str {
+    if app().cfg().b("dock.autohide", false) { "Turn Dock Hiding Off" } else { "Turn Dock Hiding On" }
+}
+
+/// Switches hiding on or off in the user's settings file.
+pub fn toggle_hiding() {
+    let on = !app().cfg().b("dock.autohide", false);
+    if cfg::set("dock", "autohide", if on { "true" } else { "false" }).is_ok() {
+        crate::apply_settings();
+    }
+}
+
+fn edit_settings() {
+    apps::run("notepad.exe", &format!("\"{}\"", cfg::file().display()));
 }
 
 fn file_name(p: &str) -> String {
@@ -496,23 +666,28 @@ impl Win for Dock {
     fn msg(&self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match m {
             WM_MOUSEMOVE => {
-                self.mouse.set(Some(lo(l) as f32 + self.left()));
-                if !self.inside.replace(true) {
+                if !self.inside.get() {
                     unsafe {
                         let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
                     }
-                    self.animate();
-                } else if self.grow.get() == 1.0 {
-                    let _ = self.render();
                 }
+                self.real.set(true);
+                self.moved(lo(l) as f32 + self.left());
             }
-            WM_MOUSELEAVE => {
-                self.inside.set(false);
+            WM_MOUSELEAVE => self.left_alone(),
+            STEP => {
+                self.step();
+                self.pace.done();
+            }
+            WM_TIMER if w.0 == LINGER => {
+                unsafe {
+                    let _ = KillTimer(Some(h), LINGER);
+                }
+                self.linger.set(false);
                 self.animate();
             }
-            WM_TIMER if w.0 == FRAME => self.frame(),
             WM_LBUTTONUP => {
-                self.mouse.set(Some(lo(l) as f32 + self.left()));
+                self.aim.set(lo(l) as f32 + self.left());
                 if app().menu().open.get() {
                     app().menu().close();
                 } else if let Some(i) = self.hit() {
@@ -520,10 +695,11 @@ impl Win for Dock {
                 }
             }
             WM_RBUTTONUP => {
-                self.mouse.set(Some(lo(l) as f32 + self.left()));
-                if let Some(i) = self.hit() {
-                    let _ = self.context(i);
-                }
+                self.aim.set(lo(l) as f32 + self.left());
+                let _ = match self.hit() {
+                    Some(i) => self.context(i),
+                    None => self.own_menu(),
+                };
             }
             icons::LOADED => {
                 self.icons.loaded(l);

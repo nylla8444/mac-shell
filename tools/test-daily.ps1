@@ -8,6 +8,7 @@ Add-Type -Namespace E -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 "@
 $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-daily-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
@@ -16,7 +17,7 @@ $script:bad = 0
 function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Win($n) { [E.W]::FindWindow('MacShellWindow', "mac-shell $n") }
 function Taskbar { [E.W]::IsWindowVisible([E.W]::FindWindow('Shell_TrayWnd', $null)) }
-function Child { Get-Process mac-shell | Sort-Object StartTime | Select-Object -Last 1 }
+function Child { $p = [uint32]0; [void][E.W]::GetWindowThreadProcessId((Win main), [ref]$p); Get-Process -Id $p }
 try {
     Start-Process $exe; Start-Sleep 4; $first = (Child).Id
     # a borderless window over the whole screen, like a game or a video
