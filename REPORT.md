@@ -17,6 +17,17 @@ Everything here was checked on this laptop that morning unless it says otherwise
 - New: the dock can hide when it is not used. It is switched on in the settings of this PC.
 - 14 unit tests and 64 live checks pass on this build: taskbar 7, mouse 11, search 13, daily life 8, launch 7, hiding 18 (4 of them with the real mouse).
 
+## Update, same day at about 16:40: the shake near the Recycle Bin
+
+The dock shook when the mouse crossed a divider, most visibly next to the Recycle Bin. The layout left the divider gap out of its sums, so the whole row jumped there. `test-smooth` had not caught it: it only looked at timing, and its sweep ended just before the bin.
+
+| Sweep over the whole dock, both ways (`tools/test-smooth.ps1`) | Before | Now |
+|---|---|---|
+| Largest jump of the last icon between two pictures | 27.0 pixels (mouse moved 8.8) | 5.9 pixels (mouse moved 11.1) |
+| Pictures in which it moved the wrong way | 236 of 615 | 0 of 612 |
+
+Each icon's place now depends only on its own distance to the mouse. A unit test slides the mouse over the dock in quarter pixels and fails on any jump. 15 unit tests and the same 64 live checks pass on this build.
+
 The numbers and tests further down describe the first version from that morning.
 
 ## What is running now

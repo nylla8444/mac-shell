@@ -111,6 +111,30 @@ impl Size {
     }
 }
 
+/// Icons for the current mouse position, given as the position and how far the icons have grown (0 to 1).
+/// Returns (left, size) for every icon, then the ends of the glass.
+///
+/// The dock works like a magnifying glass: every spot moves away from the mouse by an amount that depends only on its
+/// own distance to it. So nothing can jump, whatever lies in between, and the spot under the mouse stays put.
+fn spread(n: usize, cuts: &[usize], z: &Size, screen: f32, mouse: Option<(f32, f32)>) -> (Vec<(f32, f32)>, f32, f32) {
+    let step = z.icon + z.space;
+    let split = z.space * 2.0; // room for a divider
+    let total = n as f32 * step - z.space + split * cuts.len() as f32;
+    let left = (screen - total) / 2.0;
+    let (m, grow) = mouse.map_or((0.0, 0.0), |(m, g)| (m, (z.mag - 1.0) * g));
+    let reach = z.icon * 2.9;
+    let near = |x: f32| ((x - m) / reach).clamp(-1.0, 1.0);
+    let size = |x: f32| z.icon * (1.0 + grow * (near(x) * PI / 2.0).cos().powi(2));
+    // The growth added up from the mouse to this spot (the integral of the line above).
+    let moved = |x: f32| x + grow * reach * (near(x) / 2.0 + (near(x) * PI).sin() / (2.0 * PI));
+    let icons = (0..n).map(|i| {
+        let mid = left + i as f32 * step + split * cuts.iter().filter(|c| **c <= i).count() as f32 + z.icon / 2.0;
+        let s = size(mid);
+        (moved(mid) - s / 2.0, s)
+    });
+    (icons.collect(), moved(left - z.pad), moved(left + total + z.pad))
+}
+
 impl Dock {
     pub fn new(c: &crate::glass::Compose) -> Result<Rc<Self>> {
         let hwnd = create(w!("mac-shell dock"), false)?;
@@ -309,41 +333,10 @@ impl Dock {
         t.iter().position(|t| !t.pinned).into_iter().chain(t.len().checked_sub(1)).collect()
     }
 
-    /// Icon positions for the current mouse position: (left, size) for every tile, then the glass edges.
+    /// Where everything is right now, see `spread`.
     fn place(&self, z: &Size) -> (Vec<(f32, f32)>, f32, f32) {
-        let n = self.tiles.borrow().len();
-        let step = z.icon + z.space;
-        let split = z.space * 2.0; // room for a divider
-        let cuts = self.dividers();
-        let total = n as f32 * step - z.space + split * cuts.len() as f32;
-        let left = (app().sw as f32 - total) / 2.0;
-        let base = |i: usize| left + i as f32 * step + split * cuts.iter().filter(|c| **c <= i).count() as f32;
         let g = ease(self.grow.get());
-        let Some(m) = self.mouse.get().filter(|_| g > 0.0 && z.mag > 1.0) else {
-            return ((0..n).map(|i| (base(i), z.icon)).collect(), left - z.pad, left + total + z.pad);
-        };
-        let size = |i: usize| {
-            let d = ((m - base(i) - z.icon / 2.0) / (z.icon * 2.9)).clamp(-1.0, 1.0);
-            z.icon * (1.0 + (z.mag - 1.0) * g * (d * PI / 2.0).cos().powi(2))
-        };
-        // Lay the icons out from zero, then shift so the spot under the mouse stays under the mouse.
-        let (mut x, mut out, mut under) = (0.0, vec![], None);
-        for i in 0..n {
-            if cuts.contains(&i) {
-                x += split;
-            }
-            let s = size(i);
-            let next = base(i) + z.icon + z.space;
-            if under.is_none() && m < next {
-                under = Some(x + (s + z.space) * ((m - base(i)) / step).clamp(0.0, 1.0));
-            }
-            out.push((x, s));
-            x += s + z.space;
-        }
-        let wide = x - z.space;
-        let off = under.map_or(left + total - wide, |u| m.clamp(left, left + total) - u);
-        out.iter_mut().for_each(|t| t.0 += off);
-        (out, off - z.pad, off + wide + z.pad)
+        spread(self.tiles.borrow().len(), &self.dividers(), z, app().sw as f32, self.mouse.get().filter(|_| g > 0.0 && z.mag > 1.0).map(|m| (m, g)))
     }
 
     fn render(&self) -> Result<()> {
@@ -389,6 +382,7 @@ impl Dock {
 
     /// Puts finished pictures in their places. No shape or text is drawn here, which keeps a frame short.
     fn paint(&self) -> Result<()> {
+        let t0 = Instant::now();
         let (a, z) = (app(), self.size());
         let surf = self.surf.borrow();
         let Some(surf) = surf.as_ref() else { return Ok(()) };
@@ -437,10 +431,13 @@ impl Dock {
                 to.put(d, x - x0 + (s - n) / 2.0, bottom - z.pad * 0.4 - n / 2.0, n, n);
             }
             if cuts.contains(&i) {
-                let lx = (x - x0 - z.space * 1.5).round() as i32;
-                to.fill(lx, (top + z.pad * 1.6) as i32, lx + 1, (bottom - z.pad * 1.6) as i32, pixel(App::ink_on(light, 0.22)));
+                let lx = (if i > 0 { (pos[i - 1].0 + pos[i - 1].1 + x) / 2.0 } else { x }) - x0 - 0.5;
+                for (c, part) in [(lx.floor(), 1.0 - lx.fract()), (lx.floor() + 1.0, lx.fract())] {
+                    to.fill(c as i32, (top + z.pad * 1.6) as i32, c as i32 + 1, (bottom - z.pad * 1.6) as i32, pixel(App::ink_on(light, 0.22 * part)));
+                }
             }
         }
+        trace::note("last icon", t0, pos[pos.len() - 1].0);
         *self.boxes.borrow_mut() = pos;
         if let (true, Some(i)) = (self.inside.get(), self.hit()) {
             let name = &tiles[i].entry.name;
@@ -459,10 +456,16 @@ impl Dock {
         r
     }
 
+    /// The icon at the mouse. Icons share the gap between them, the space around a divider belongs to none.
     fn hit(&self) -> Option<usize> {
-        let m = self.aim.get();
+        let (m, b, cuts) = (self.aim.get(), self.boxes.borrow(), self.dividers());
         let sp = self.size().space / 2.0;
-        self.boxes.borrow().iter().position(|b| m >= b.0 - sp && m < b.0 + b.1 + sp)
+        (0..b.len()).find(|&i| {
+            let l = if i == 0 || cuts.contains(&i) { b[i].0 - sp } else { (b[i - 1].0 + b[i - 1].1 + b[i].0) / 2.0 };
+            let end = b[i].0 + b[i].1;
+            let r = if i + 1 == b.len() || cuts.contains(&(i + 1)) { end + sp } else { (end + b[i + 1].0) / 2.0 };
+            m >= l && m < r
+        })
     }
 
     fn animate(&self) {
@@ -712,4 +715,43 @@ impl Win for Dock {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    /// Moves the mouse over the whole dock in tiny steps. Every icon and both ends have to glide: never further
+    /// than the mouse itself, and never back and forth, or the dock looks as if it shakes.
+    #[test]
+    fn icons_glide_without_shaking() {
+        let z = Size { icon: 50.0, pad: 16.0, space: 12.5, mag: 1.5, gap: 7.5, label: 42.5 };
+        let mut worst = (0.0f32, 0.0, 0);
+        let mut turns = 0;
+        for (n, cuts) in [(14, vec![11, 13]), (12, vec![11]), (3, vec![2])] {
+            let at = |m: f32| {
+                let (t, l, r) = spread(n, &cuts, &z, 1920.0, Some((m, 1.0)));
+                t.iter().map(|t| t.0 + t.1 / 2.0).chain([l, r]).collect::<Vec<_>>()
+            };
+            let (_, l, r) = spread(n, &cuts, &z, 1920.0, None);
+            let step = 0.25;
+            let mut old = at(l - 20.0);
+            for k in 1..((r - l + 40.0) / step) as usize {
+                let m = l - 20.0 + k as f32 * step;
+                let new = at(m);
+                for (i, (a, b)) in old.iter().zip(&new).enumerate() {
+                    if (b - a).abs() > worst.0 {
+                        worst = ((b - a).abs(), m, i);
+                    }
+                    turns += (b - a > 0.02) as u32; // mouse to the right, icons to the left
+                }
+                old = new;
+            }
+        }
+        // At rest the icons stand in line, and a grown icon stays centred under the mouse.
+        let (t, l, r) = spread(14, &[11, 13], &z, 1920.0, None);
+        assert!((l + r - 1920.0).abs() < 0.01 && t.iter().all(|t| t.1 == 50.0) && (t[1].0 - t[0].0 - 62.5).abs() < 0.01 && (t[13].0 - t[12].0 - 87.5).abs() < 0.01);
+        let (g, _, _) = spread(14, &[11, 13], &z, 1920.0, Some((t[13].0 + 25.0, 1.0)));
+        assert!((g[13].1 - 75.0).abs() < 0.01 && (g[13].0 - t[13].0 + 12.5).abs() < 0.01);
+        assert!(g.windows(2).all(|w| w[1].0 > w[0].0 + w[0].1 + 10.0), "icons may not touch");
+        assert!(worst.0 <= 0.25 && turns == 0, "for a mouse step of 0.25 pixels, icon {} jumps {:.1} pixels at x={:.0}; {turns} moves in the wrong direction", worst.2, worst.0, worst.1);
+    }
+}
