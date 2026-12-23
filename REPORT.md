@@ -43,10 +43,11 @@ Still different:
 
 Changed earlier, at your request: MongoDB starts manually (undo as admin: `Set-Service MongoDB -StartupType Automatic`) and Acer's usage-data program is uninstalled.
 
+Changed on 25 December 2026, with your approval: the scheduled task "Software Update Application" is disabled. It ran with high rights and pointed to a missing file in a folder that normal users can create. Undo as admin: `Enable-ScheduledTask -TaskName "Software Update Application"`.
+
 ## Needs an administrator, so not done
 
 - Samsung Magician startup, the Google Play Games service, unused VPN services (WARP, Tailscale, Windscribe), Acer Jumpstart and Planet9.
-- The Acer task "Software Update Application" runs with high rights and points to a missing file in a folder that normal users can create. Disabling it closes that hole.
 - Two Acer services seem to leak handles. Restarting Windows resets them.
 
 ## Not checked
