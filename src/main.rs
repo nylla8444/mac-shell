@@ -16,6 +16,7 @@ mod menu;
 mod pace;
 mod radio;
 mod search;
+mod switcher;
 mod sys;
 mod taskbar;
 mod trace;
@@ -77,6 +78,7 @@ fn bind_hotkeys(main: HWND) {
 
 /// A game or video took over the whole screen, or gave it back.
 pub fn fullscreen(on: bool) {
+    switcher::covered(on);
     let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
     if let Some(b) = app().bar.get() {
         unsafe {
@@ -112,6 +114,7 @@ fn relayout() {
 pub fn apply_settings() {
     *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
     bind_hotkeys(app().main);
+    switcher::apply();
     relayout();
 }
 
@@ -133,6 +136,7 @@ impl win::Win for Main {
             },
             WM_TIMER if w.0 == TICK => {
                 a.note_active(unsafe { GetForegroundWindow() });
+                switcher::check();
                 if cfg::stamp() != a.cfg().stamp {
                     apply_settings();
                 }
@@ -187,6 +191,7 @@ impl win::Win for Main {
                     c.radios(w.0, *r);
                 }
             }
+            switcher::KEY => switcher::key(w, l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY => toggle_search(),
             WM_POWERBROADCAST => {
@@ -223,6 +228,8 @@ impl win::Win for Main {
                 12 => dock::toggle_hiding(),
                 13 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Control); },
                 14 => if let Some(c) = a.control.get() { let _ = std::fs::write(cfg::dir().join("control.txt"), c.describe()); },
+                17 => { let _ = std::fs::write(cfg::dir().join("switch.txt"), switcher::describe()); }
+                18 => switcher::lose(),
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -299,6 +306,7 @@ fn run() -> Result<i32> {
         }
         a.look.set((a.light(), sys::transparency()));
         relayout();
+        switcher::apply();
         let _ = RegisterShellHookWindow(main);
         load_catalog(main);
         SetTimer(Some(main), TICK, 2000, None);
@@ -307,6 +315,7 @@ fn run() -> Result<i32> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        switcher::stop();
         if let Some(b) = a.bar.get() {
             appbar::release(b.hwnd);
         }
@@ -374,6 +383,8 @@ fn main() -> Result<()> {
                 "dock-hiding" => 12,
                 "control" => 13,
                 "control-list" => 14,
+                "switch-list" => 17,
+                "switch-break" => 18,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);

@@ -25,6 +25,9 @@ autohide = false        # true = slide away when not used, back when the mouse r
 autohide_delay = 100    # how long the mouse rests there first, in milliseconds
 hide_windows_taskbar = true
 
+[switcher]
+enabled = true          # Alt+Tab as on a Mac, one icon per app. false gives Windows' own Alt+Tab back
+
 [search]
 enabled = true
 hotkey = "alt+space"

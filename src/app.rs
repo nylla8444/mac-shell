@@ -91,6 +91,7 @@ impl App {
     pub fn note_active(&self, h: HWND) {
         if apps::is_app_window(h) {
             self.active.set(h);
+            crate::switcher::used(h);
         }
     }
 }
