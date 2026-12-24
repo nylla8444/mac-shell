@@ -1,6 +1,7 @@
 # Drives the search window with messages sent only to that window, and checks what it finds.
 param([string]$Shots = '')
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\guard.ps1"
 $exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
 if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
 Add-Type -Namespace S -Name W -MemberDefinition @"
@@ -21,9 +22,8 @@ function Desk { $p = [uint32]0; [void][S.W]::GetWindowThreadProcessId([S.W]::Fin
 function Enter-Text($t) { foreach ($c in $t.ToCharArray()) { [void][S.W]::PostMessage($w, 0x102, [IntPtr][int]$c, [IntPtr]0) } }
 function Key($k) { [void][S.W]::PostMessage($w, 0x100, [IntPtr]$k, [IntPtr]0) }
 function List { & $exe search-list; Start-Sleep -Milliseconds 350; Get-Content "$dir\search.txt" }
-function Shot($n) { if ($Shots) { & "$PSScriptRoot\shot.ps1" -X 440 -Y 190 -W 1040 -H 760 -Out "$Shots\$n.png" } }
-$back = Start-Process pwsh -ArgumentList "-NoProfile -WindowStyle Hidden -File `"$PSScriptRoot\backdrop.ps1`" -Seconds 36" -PassThru -WindowStyle Hidden
-Start-Sleep 3
+function Shot($n) { if ($Shots) { Assert-Covered 440 190 1040 760 $back; & "$PSScriptRoot\shot.ps1" -X 440 -Y 190 -W 1040 -H 760 -Out "$Shots\$n.png" } }
+$back = Start-Cover -Seconds 40
 try {
     Start-Process $exe; Start-Sleep 4; $first = Desk
     $w = [S.W]::FindWindow('MacShellWindow', 'mac-shell search')

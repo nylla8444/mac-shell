@@ -226,14 +226,15 @@ impl Control {
 
     fn set(&self, p: Part, v: u32) {
         let mut s = self.shown.borrow_mut();
+        let sound = Some((v, v == 0 && s.sound.is_some_and(|s| s.1))); // any sound at all also ends a mute
         match p {
             Display if s.screen != Some(v) => {
                 sys::set_brightness(v);
                 s.screen = Some(v);
             }
-            Sound if s.sound != Some((v, v == 0)) => {
+            Sound if s.sound != sound => {
                 sys::set_volume(v);
-                s.sound = Some((v, v == 0 && s.sound.is_some_and(|s| s.1)));
+                s.sound = sound;
             }
             _ => return,
         }
@@ -402,8 +403,12 @@ impl Control {
     }
 
     fn hit(&self, l: LPARAM) -> (Option<Part>, f32) {
+        self.part_at(lo(l), hi(l))
+    }
+
+    fn part_at(&self, x: i32, y: i32) -> (Option<Part>, f32) {
         let s = app().scale;
-        let (x, y) = (lo(l) as f32 / s, hi(l) as f32 / s);
+        let (x, y) = (x as f32 / s, y as f32 / s);
         let p = self.layout().0.into_iter().find(|(p, r)| x >= r.left && x < r.right && y >= if p.slides() { r.bottom - 36.0 } else { r.top } && y < r.bottom);
         (p.map(|p| p.0), x)
     }
@@ -494,7 +499,8 @@ impl Win for Control {
             }
             WM_CAPTURECHANGED => self.pressed.set(None),
             WM_MOUSEWHEEL => {
-                if let Some(p) = self.hover.get().filter(|p| p.slides()) {
+                let (x, y) = self.pos.get(); // the wheel reports a place on the screen
+                if let Some(p) = self.part_at(lo(l) - x, hi(l) - y).0.filter(|p| p.slides()) {
                     self.step(p, if (w.0 >> 16) as i16 > 0 { 4 } else { -4 });
                 }
             }

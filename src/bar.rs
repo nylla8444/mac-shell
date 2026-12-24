@@ -210,6 +210,12 @@ impl Bar {
         self.zones.borrow().iter().find(|z| (x as f32) >= z.0 && (x as f32) < z.1).map(|z| z.2)
     }
 
+    /// Where the Control Center icon is, for the tests.
+    pub fn icon(&self) -> String {
+        let z = self.zones.borrow().iter().find(|z| z.2 == Zone::Control).map_or((0.0, 0.0), |z| (z.0, z.1));
+        format!("Icon {} {} {} {}\n", z.0 as i32, self.y.get(), z.1 as i32, self.y.get() + self.surf.borrow().as_ref().map_or(0, |s| s.h))
+    }
+
     /// A click on a title: opens what belongs to it, or closes it when it was open.
     pub fn press(&self, z: Zone) {
         let was = self.opened.get().filter(|_| app().bar_busy());

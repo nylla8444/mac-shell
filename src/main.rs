@@ -222,7 +222,10 @@ impl win::Win for Main {
                 11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
                 12 => dock::toggle_hiding(),
                 13 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Control); },
-                14 => if let Some(c) = a.control.get() { let _ = std::fs::write(cfg::dir().join("control.txt"), c.describe()); },
+                14 => {
+                    let c = a.control.get().map_or("open=false\n".into(), |c| c.describe());
+                    let _ = std::fs::write(cfg::dir().join("control.txt"), c + &a.bar.get().map_or(String::new(), |b| b.icon()));
+                }
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
