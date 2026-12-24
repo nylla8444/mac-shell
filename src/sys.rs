@@ -7,7 +7,9 @@ use windows::{
         Globalization::*,
         Media::Audio::{Endpoints::IAudioEndpointVolume, *},
         NetworkManagement::IpHelper::*,
-        System::{Com::*, Power::*, Registry::*, SystemInformation::*, Threading::GetSystemTimes},
+        Storage::FileSystem::*,
+        System::{Com::*, IO::DeviceIoControl, Power::*, Registry::*, SystemInformation::*, Threading::GetSystemTimes},
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
@@ -31,6 +33,39 @@ pub fn light(theme: &str) -> bool {
 }
 pub fn transparency() -> bool {
     reg_dword(PERSONALIZE, w!("EnableTransparency")).unwrap_or(1) != 0
+}
+
+/// Switches Windows and all programs that follow it between dark and light.
+pub fn set_dark(on: bool) {
+    let v = !on as u32;
+    for name in [w!("AppsUseLightTheme"), w!("SystemUsesLightTheme")] {
+        let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE, name, REG_DWORD.0, Some(&v as *const _ as *const _), 4) };
+    }
+    // Programs look again when told so. A program that hangs must not hold us up, hence the thread.
+    std::thread::spawn(|| unsafe {
+        let what = w!("ImmersiveColorSet");
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(what.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
+    });
+}
+
+/// Asks the built-in screen something. Fails when there is none, such as with only an external monitor.
+fn lcd(code: u32, send: &[u8], back: &mut [u8]) -> Result<u32> {
+    unsafe {
+        let h = Owned::new(CreateFileW(w!("\\\\.\\LCD"), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)?);
+        let mut n = 0;
+        DeviceIoControl(*h, code, Some(send.as_ptr() as *const _), send.len() as u32, Some(back.as_mut_ptr() as *mut _), back.len() as u32, Some(&mut n), None)?;
+        Ok(n)
+    }
+}
+/// Brightness of the built-in screen in percent.
+pub fn brightness() -> Option<u32> {
+    let mut b = [0u8; 3]; // which value is in use (1 = charger), the one for the charger, the one for the battery
+    let n = lcd(0x230498, &[], &mut b).ok()?;
+    (n == 3).then_some(if b[0] == 1 { b[1] } else { b[2] }.min(100) as u32)
+}
+pub fn set_brightness(p: u32) {
+    let p = p.min(100) as u8;
+    let _ = lcd(0x23049C, &[3, p, p], &mut []); // 3 = on the charger and on the battery
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -121,6 +156,17 @@ pub fn volume() -> Option<(u32, bool)> {
 pub fn change_volume(step: i32) {
     if let (Ok(v), Some((now, _))) = (endpoint(), volume()) {
         let _ = unsafe { v.SetMasterVolumeLevelScalar((now as i32 + step).clamp(0, 100) as f32 / 100.0, std::ptr::null()) };
+    }
+}
+/// Sets the volume, and turns the sound back on if it was muted.
+pub fn set_volume(p: u32) {
+    if let Ok(v) = endpoint() {
+        unsafe {
+            let _ = v.SetMasterVolumeLevelScalar(p.min(100) as f32 / 100.0, std::ptr::null());
+            if p > 0 {
+                let _ = v.SetMute(false, std::ptr::null());
+            }
+        }
     }
 }
 pub fn toggle_mute() {

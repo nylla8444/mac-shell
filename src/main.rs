@@ -5,6 +5,7 @@ mod appbar;
 mod apps;
 mod bar;
 mod cfg;
+mod control;
 mod dock;
 mod edge;
 mod find;
@@ -13,6 +14,7 @@ mod glass;
 mod icons;
 mod menu;
 mod pace;
+mod radio;
 mod search;
 mod sys;
 mod taskbar;
@@ -34,6 +36,7 @@ const TICK: usize = 1;
 const SETTLE: usize = 2;
 const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
+pub const RADIOS: u32 = WM_APP + 4;
 const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 const MAIN: PCWSTR = w!("mac-shell main");
 
@@ -134,6 +137,9 @@ impl win::Win for Main {
                     apply_settings();
                 }
                 refresh();
+                if let Some(c) = a.control.get() {
+                    c.refresh();
+                }
                 if taskbar::is_hidden_by_us() {
                     taskbar::keep_hidden();
                 }
@@ -149,6 +155,9 @@ impl win::Win for Main {
                 let look = (a.light(), sys::transparency());
                 if a.look.replace(look) != look {
                     relayout(); // Windows switched between light and dark
+                    if let Some(c) = a.control.get() {
+                        c.refresh();
+                    }
                 }
                 refresh();
                 if let Some(d) = a.dock.get() {
@@ -170,6 +179,12 @@ impl win::Win for Main {
                 refresh();
                 if let Some(d) = a.dock.get() {
                     d.menu_closed();
+                }
+            }
+            RADIOS => {
+                let r = unsafe { Box::from_raw(l.0 as *mut radio::Radios) };
+                if let Some(c) = a.control.get() {
+                    c.radios(w.0, *r);
                 }
             }
             WM_HOTKEY if w.0 == 2 => show_apps(),
@@ -206,6 +221,8 @@ impl win::Win for Main {
                 10 => if let Some(d) = a.dock.get() { if l.0 >= 0 { d.scripted(l.0 as f32) } else { d.left_alone() } },
                 11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
                 12 => dock::toggle_hiding(),
+                13 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Control); },
+                14 => if let Some(c) = a.control.get() { let _ = std::fs::write(cfg::dir().join("control.txt"), c.describe()); },
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
@@ -266,6 +283,7 @@ fn run() -> Result<i32> {
             bar: Default::default(),
             dock: Default::default(),
             search: Default::default(),
+            control: Default::default(),
         });
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
@@ -354,6 +372,8 @@ fn main() -> Result<()> {
                 "dock-at" => 10,
                 "dock-edge" => 11,
                 "dock-hiding" => 12,
+                "control" => 13,
+                "control-list" => 14,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);

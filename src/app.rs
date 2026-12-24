@@ -3,6 +3,7 @@ use crate::{
     apps::{self, Catalog, Entry},
     bar::Bar,
     cfg::Cfg,
+    control::Control,
     dock::Dock,
     gfx::*,
     glass::{Compose, Glass},
@@ -37,6 +38,7 @@ pub struct App {
     pub bar: OnceCell<Rc<Bar>>,
     pub dock: OnceCell<Rc<Dock>>,
     pub search: OnceCell<Rc<Search>>,
+    pub control: OnceCell<Rc<Control>>, // made when it is first opened
 }
 
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
@@ -59,6 +61,10 @@ impl App {
     }
     pub fn menu(&self) -> &Rc<Menu> {
         self.menu.get().expect("menu is created at startup")
+    }
+    /// Something that belongs to the menu bar is open: a menu or Control Center.
+    pub fn bar_busy(&self) -> bool {
+        self.menu().open.get() || self.control.get().is_some_and(|c| c.open.get())
     }
     pub fn light(&self) -> bool {
         sys::light(&self.cfg().s("look.theme", "auto"))

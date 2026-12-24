@@ -2,6 +2,7 @@
 use crate::{
     app::app,
     appbar, apps,
+    control::Control,
     gfx::*,
     menu::{At, Item},
     sys::{self, Net},
@@ -112,7 +113,7 @@ impl Bar {
         if c.b("bar.show_ram", false) {
             stats += &format!("{}RAM {}%", if stats.is_empty() { "" } else { "   " }, sys::memory().0);
         }
-        let marked = self.opened.get().filter(|_| a.menu().open.get());
+        let marked = self.opened.get().filter(|_| a.bar_busy());
         // Only redraw when something visible changed.
         let key = format!("{name}|{clock}|{bat:?}|{net:?}|{vol:?}|{stats}|{marked:?}|{}", self.white.get());
         if *self.drawn.borrow() == key {
@@ -209,6 +210,15 @@ impl Bar {
         self.zones.borrow().iter().find(|z| (x as f32) >= z.0 && (x as f32) < z.1).map(|z| z.2)
     }
 
+    /// A click on a title: opens what belongs to it, or closes it when it was open.
+    pub fn press(&self, z: Zone) {
+        let was = self.opened.get().filter(|_| app().bar_busy());
+        close_all();
+        if was != Some(z) {
+            let _ = self.click(z);
+        }
+    }
+
     pub fn click(&self, z: Zone) -> Result<()> {
         let a = app();
         let x = self.zones.borrow().iter().find(|i| i.2 == z).map_or(0.0, |i| i.0) as i32;
@@ -229,12 +239,31 @@ impl Bar {
                 crate::toggle_search();
                 return Ok(());
             }
-            Zone::Control => return win_combo(b'A'), // Windows' own quick settings
-            Zone::Clock => return win_combo(b'N'),   // Windows' own notifications and calendar
+            Zone::Control => {
+                let c = match a.control.get() {
+                    Some(c) => c,
+                    None => {
+                        let c = Control::new(&a.compose)?;
+                        a.control.get_or_init(|| c)
+                    }
+                };
+                let At::Below(_, y) = at else { return Ok(()) };
+                c.show(a.sw, y)?;
+                self.opened.set(Some(z));
+                return self.refresh();
+            }
+            Zone::Clock => return win_combo(b'N'), // Windows' own notifications and calendar
         };
         a.menu().show(at, items)?;
         self.opened.set(Some(z));
         self.refresh()
+    }
+}
+
+fn close_all() {
+    app().menu().close();
+    if let Some(c) = app().control.get() {
+        c.close();
     }
 }
 
@@ -281,7 +310,7 @@ fn luma(x: i32, y: i32, w: i32, h: i32) -> f32 {
     }
 }
 
-fn win_combo(key: u8) -> Result<()> {
+pub fn win_combo(key: u8) -> Result<()> {
     let k = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
@@ -424,10 +453,10 @@ impl Win for Bar {
             }
             WM_LBUTTONDOWN => {
                 let z = self.zone_at(lo(l));
-                let was = self.opened.get().filter(|_| app().menu().open.get());
-                app().menu().close();
-                if let Some(z) = z.filter(|z| was != Some(*z)) {
-                    let _ = self.click(z);
+                if let Some(z) = z {
+                    self.press(z);
+                } else {
+                    close_all();
                 }
             }
             WM_MOUSEWHEEL => {
