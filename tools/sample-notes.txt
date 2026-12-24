@@ -1,0 +1,9 @@
+1|MSEdge|Microsoft Edge|3|Weekend plans|Mika: Are we still on for Saturday? I can bring the board games.
+2|MSEdge|Microsoft Edge|12|Weekend plans|Jo: Count me in 🎲
+3|MSEdge|Microsoft Edge|70|Parcel update|Your parcel arrives tomorrow between 9:00 and 12:00.
+4|Microsoft.ScreenSketch_8wekyb3d8bbwe!App|Snipping Tool|45|Screenshot copied to clipboard|Automatically saved to screenshots folder.
+5|Microsoft.WindowsAlarms_8wekyb3d8bbwe!App|Clock|130|Tea is ready|The four minute timer has ended.
+6|Microsoft.WindowsCalculator_8wekyb3d8bbwe!App|Calculator|400|Sample|One line.
+7|Microsoft.Paint_8wekyb3d8bbwe!App|Paint|1500|A longer sample|This text is long enough to need a third line, so it has to be cut off with dots after the second one, whatever it goes on to say here.
+8|Microsoft.WindowsNotepad_8wekyb3d8bbwe!App|Notepad|3000|Notes|Second to last.
+9|sample.unknown|Part of Windows|6000|No app|This one has no program to open.

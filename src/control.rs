@@ -15,10 +15,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{
-            Direct2D::{Common::D2D_RECT_F, *},
-            DirectWrite::*,
-        },
+        Graphics::Direct2D::{Common::D2D_RECT_F, *},
         UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
@@ -311,12 +308,8 @@ impl Control {
             let warm = brush(rt, a.ink(0.055))?;
             let plate = brush(rt, rgba(1.0, 1.0, 1.0, if light { 0.46 } else { 0.085 }))?;
             let rim = brush(rt, rgba(1.0, 1.0, 1.0, if light { 0.55 } else { 0.10 }))?;
-            let name = a.gfx.font(13.0 * s, 600)?;
-            let small = a.gfx.font(11.5 * s, 400)?;
-            for f in [&name, &small] {
-                let dots = a.gfx.dw.CreateEllipsisTrimmingSign(f)?;
-                f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
-            }
+            let name = a.gfx.font_cut(13.0 * s, 600)?;
+            let small = a.gfx.font_cut(11.5 * s, 400)?;
             let icon = |k: f32| a.gfx.icon_font(k * s);
             let tile = |r: D2D_RECT_F| {
                 rt.FillRoundedRectangle(&round(r, inner), &plate);

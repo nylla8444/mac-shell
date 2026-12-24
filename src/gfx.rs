@@ -44,6 +44,16 @@ impl Gfx {
             )
         }
     }
+
+    /// The same, but text that does not fit ends in dots.
+    pub fn font_cut(&self, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
+        let f = self.font(size, weight)?;
+        unsafe {
+            let dots = self.dw.CreateEllipsisTrimmingSign(&f)?;
+            f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
+        }
+        Ok(f)
+    }
 }
 
 pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -328,7 +338,28 @@ pub fn text(rt: &ID2D1RenderTarget, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_
             Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
             Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
         });
-        rt.DrawText(&t, f, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        rt.DrawText(&t, f, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+    }
+}
+
+/// Several lines of text from the top of `r`. What does not fit ends in dots.
+pub fn paragraph(rt: &ID2D1RenderTarget, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F, b: &ID2D1SolidColorBrush) {
+    let t: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        rt.DrawText(&t, f, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+    }
+}
+
+pub fn line_count(g: &Gfx, f: &IDWriteTextFormat, s: &str, width: f32) -> u32 {
+    let t: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = g.dw.CreateTextLayout(&t, f, width, 1000.0).and_then(|l| l.GetMetrics(&mut m));
+        m.lineCount
     }
 }
 

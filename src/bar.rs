@@ -2,6 +2,7 @@
 use crate::{
     app::app,
     appbar, apps,
+    center::Center,
     control::Control,
     gfx::*,
     menu::{At, Item},
@@ -210,10 +211,11 @@ impl Bar {
         self.zones.borrow().iter().find(|z| (x as f32) >= z.0 && (x as f32) < z.1).map(|z| z.2)
     }
 
-    /// Where the Control Center icon is, for the tests.
+    /// Where the Control Center icon and the clock are, for the tests.
     pub fn icon(&self) -> String {
-        let z = self.zones.borrow().iter().find(|z| z.2 == Zone::Control).map_or((0.0, 0.0), |z| (z.0, z.1));
-        format!("Icon {} {} {} {}\n", z.0 as i32, self.y.get(), z.1 as i32, self.y.get() + self.surf.borrow().as_ref().map_or(0, |s| s.h))
+        let h = self.surf.borrow().as_ref().map_or(0, |s| s.h);
+        let one = |z: &(f32, f32, Zone)| format!("{} {} {} {} {}\n", if z.2 == Zone::Control { "Icon" } else { "Clock" }, z.0 as i32, self.y.get(), z.1 as i32, self.y.get() + h);
+        self.zones.borrow().iter().filter(|z| matches!(z.2, Zone::Control | Zone::Clock)).map(one).collect()
     }
 
     /// A click on a title: opens what belongs to it, or closes it when it was open.
@@ -258,7 +260,19 @@ impl Bar {
                 self.opened.set(Some(z));
                 return self.refresh();
             }
-            Zone::Clock => return win_combo(b'N'), // Windows' own notifications and calendar
+            Zone::Clock => {
+                let c = match a.center.get() {
+                    Some(c) => c,
+                    None => {
+                        let c = Center::new(&a.compose)?;
+                        a.center.get_or_init(|| c)
+                    }
+                };
+                let At::Below(_, y) = at else { return Ok(()) };
+                c.show(y)?;
+                self.opened.set(Some(z));
+                return self.refresh();
+            }
         };
         a.menu().show(at, items)?;
         self.opened.set(Some(z));
@@ -269,6 +283,9 @@ impl Bar {
 fn close_all() {
     app().menu().close();
     if let Some(c) = app().control.get() {
+        c.close();
+    }
+    if let Some(c) = app().center.get() {
         c.close();
     }
 }

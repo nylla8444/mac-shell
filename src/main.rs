@@ -4,8 +4,10 @@ mod app;
 mod appbar;
 mod apps;
 mod bar;
+mod center;
 mod cfg;
 mod control;
+mod dates;
 mod dock;
 mod edge;
 mod find;
@@ -13,6 +15,7 @@ mod gfx;
 mod glass;
 mod icons;
 mod menu;
+mod notes;
 mod pace;
 mod radio;
 mod search;
@@ -37,6 +40,7 @@ const SETTLE: usize = 2;
 const CATALOG: u32 = WM_APP + 1;
 pub const REFRESH: u32 = WM_APP + 3;
 pub const RADIOS: u32 = WM_APP + 4;
+pub const NOTES: u32 = WM_APP + 5;
 const COMMAND: u32 = WM_APP + 2; // sent by "mac-shell <command>"
 const MAIN: PCWSTR = w!("mac-shell main");
 
@@ -140,6 +144,9 @@ impl win::Win for Main {
                 if let Some(c) = a.control.get() {
                     c.refresh();
                 }
+                if let Some(c) = a.center.get() {
+                    c.refresh(false);
+                }
                 if taskbar::is_hidden_by_us() {
                     taskbar::keep_hidden();
                 }
@@ -157,6 +164,9 @@ impl win::Win for Main {
                     relayout(); // Windows switched between light and dark
                     if let Some(c) = a.control.get() {
                         c.refresh();
+                    }
+                    if let Some(c) = a.center.get() {
+                        c.refresh(true);
                     }
                 }
                 refresh();
@@ -185,6 +195,12 @@ impl win::Win for Main {
                 let r = unsafe { Box::from_raw(l.0 as *mut radio::Radios) };
                 if let Some(c) = a.control.get() {
                     c.radios(w.0, *r);
+                }
+            }
+            NOTES => {
+                let v = unsafe { Box::from_raw(l.0 as *mut notes::Answer) };
+                if let Some(c) = a.center.get() {
+                    c.notes(*v);
                 }
             }
             WM_HOTKEY if w.0 == 2 => show_apps(),
@@ -222,6 +238,11 @@ impl win::Win for Main {
                 11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
                 12 => dock::toggle_hiding(),
                 13 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Control); },
+                20 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Clock); },
+                21 => {
+                    let c = a.center.get().map_or("open=false\n".into(), |c| c.describe());
+                    let _ = std::fs::write(cfg::dir().join("center.txt"), c + &a.bar.get().map_or(String::new(), |b| b.icon()));
+                }
                 14 => {
                     let c = a.control.get().map_or("open=false\n".into(), |c| c.describe());
                     let _ = std::fs::write(cfg::dir().join("control.txt"), c + &a.bar.get().map_or(String::new(), |b| b.icon()));
@@ -287,6 +308,7 @@ fn run() -> Result<i32> {
             dock: Default::default(),
             search: Default::default(),
             control: Default::default(),
+            center: Default::default(),
         });
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
@@ -377,6 +399,8 @@ fn main() -> Result<()> {
                 "dock-hiding" => 12,
                 "control" => 13,
                 "control-list" => 14,
+                "notifications" => 20,
+                "notifications-list" => 21,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
