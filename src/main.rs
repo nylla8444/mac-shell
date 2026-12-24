@@ -191,9 +191,9 @@ impl win::Win for Main {
                     c.radios(w.0, *r);
                 }
             }
-            switcher::KEY => switcher::key(w, l),
             WM_HOTKEY if w.0 == 2 => show_apps(),
             WM_HOTKEY => toggle_search(),
+            switcher::KEY => switcher::key(w, l),
             WM_POWERBROADCAST => {
                 let now = sys::battery().plugged;
                 if self.plugged.replace(now) && !now {
@@ -378,13 +378,13 @@ fn main() -> Result<()> {
                 "apps" => 7,
                 "search-list" => 8,
                 "restart" => 9,
+                "switch-list" => 17,
+                "switch-break" => 18,
                 "dock-at" => 10,
                 "dock-edge" => 11,
                 "dock-hiding" => 12,
                 "control" => 13,
                 "control-list" => 14,
-                "switch-list" => 17,
-                "switch-break" => 18,
                 _ => return Ok(()),
             };
             let arg = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0isize);
