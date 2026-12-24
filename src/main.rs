@@ -39,6 +39,8 @@ const MAIN: PCWSTR = w!("mac-shell main");
 
 /// Exit code that asks the guard for a fresh start.
 const AGAIN: i32 = 3;
+/// Exit code of a copy that found another one already running.
+const ALREADY: i32 = 4;
 
 pub fn restart() {
     unsafe { PostQuitMessage(AGAIN) }
@@ -305,8 +307,12 @@ fn guard() -> Result<()> {
     let mut crashes: Vec<std::time::Instant> = vec![];
     loop {
         let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).env("MAC_SHELL_CHILD", "1").status());
+        let code = run.map(|s| s.code());
+        if matches!(code, Ok(Some(ALREADY))) {
+            return Ok(()); // started twice: leave the running one and its hidden taskbar alone
+        }
         taskbar::restore();
-        match run.map(|s| s.code()) {
+        match code {
             Ok(Some(0)) => return Ok(()),
             Ok(Some(AGAIN)) => continue,
             _ => {}
@@ -359,7 +365,7 @@ fn main() -> Result<()> {
         }
         let _one = CreateMutexW(None, false, w!("mac-shell-single"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return Ok(());
+            std::process::exit(ALREADY);
         }
         std::process::exit(run()?)
     }

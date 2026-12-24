@@ -2,6 +2,7 @@
 $Home2 = Join-Path $env:USERPROFILE '.config\mac-shell'
 $Exe = Join-Path $Home2 'mac-shell.exe'
 $Before = Join-Path $Home2 'before.json'
+$Link = Join-Path ([Environment]::GetFolderPath('Programs')) 'mac-shell.lnk'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'

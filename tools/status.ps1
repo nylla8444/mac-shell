@@ -13,6 +13,7 @@ Get-ItemProperty 'HKCU:\Control Panel\Desktop' | Select-Object WallPaper, Wallpa
 '-- starts with Windows (this user)'
 $ok = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' -ErrorAction SilentlyContinue
 (Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Property | ForEach-Object { $s = $ok.$_; "{0,-42} {1}" -f $_, $(if ($s -and ($s[0] -band 1)) { 'off' } else { 'ON' }) }
+"start menu entry = $(Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'mac-shell.lnk'))"
 '-- startup folder'; Get-ChildItem ([Environment]::GetFolderPath('Startup')) | ForEach-Object Name
 "policy = $(Get-ExecutionPolicy)  shell = $($PSVersionTable.PSVersion)"
 '-- end'

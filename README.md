@@ -12,7 +12,7 @@ cargo build --release
 .\uninstall.ps1      # puts everything back the way it was
 ```
 
-`install.ps1` starts mac-shell with Windows, sets the wallpaper (`-KeepWallpaper` skips that) and turns off Windows' suggestions, ads and silent app installs (`-KeepSuggestions` skips that). It saves the old values first in `before.json`.
+`install.ps1` starts mac-shell with Windows, adds it to the Start menu, sets the wallpaper (`-KeepWallpaper` skips that) and turns off Windows' suggestions, ads and silent app installs (`-KeepSuggestions` skips that). It saves the old values first in `before.json`.
 
 ## Make it yours
 
@@ -31,6 +31,12 @@ Open `%USERPROFILE%\.config\mac-shell\config.toml`, or choose **Customize This D
 | `search.hotkey`, `search.apps_hotkey`, `search.files`, `search.web` | shortcuts and what is searched |
 
 Dock icons are listed in `pins.txt` in the same folder, one per line, in order. Right-click an icon to keep or remove it.
+
+## Turn it off and on
+
+- Off: **⌘ menu, Quit mac-shell**. The normal Windows taskbar comes back.
+- On: press the Windows key, type `mac-shell` and press Enter.
+- To stop it starting with Windows: **Settings, Apps, Startup**, then switch off mac-shell.
 
 ## Use
 
@@ -58,4 +64,4 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 
 ## Tests
 
-`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily` and `test-hide` (`-Mouse` also moves the real mouse). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily` and `test-hide` (`-Mouse` also moves the real mouse). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.

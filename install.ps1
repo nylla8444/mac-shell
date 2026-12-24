@@ -1,4 +1,4 @@
-# Installs mac-shell for this user: copies it, starts it with Windows, sets the wallpaper and quiets Windows' ads.
+# Installs mac-shell for this user: copies it, starts it with Windows, adds it to the Start menu, sets the wallpaper and quiets Windows' ads.
 # Everything it changes is written to before.json first. uninstall.ps1 puts it all back.
 param([switch]$KeepWallpaper, [switch]$KeepSuggestions)
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,7 @@ Stop-Shell
 Copy-Item $new $Exe -Force
 Copy-Item "$PSScriptRoot\assets\dunes-dark.png", "$PSScriptRoot\assets\dunes-light.png" $Home2 -Force
 Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
+[void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) {
     foreach ($q in $Quiet) { if (-not (Test-Path $q[0])) { New-Item $q[0] -Force | Out-Null }; Set-ItemProperty $q[0] $q[1] 0 -Type DWord }
 }

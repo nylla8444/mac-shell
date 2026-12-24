@@ -32,6 +32,11 @@ Each icon's place now depends only on its own distance to the mouse. A unit test
 
 Alt+A opens the app grid, and closes it again. While one of the two is open, the other shortcut switches to it. The setting is `apps_hotkey` under `[search]`. Tested with real key presses; `test-search` now has 17 checks.
 
+## Update, same day at about 17:00: Start menu
+
+- mac-shell is in the Start menu, so it can be started again after **Quit mac-shell**. `install.ps1` adds the entry and `uninstall.ps1` removes it (both use `tools/start-menu.ps1`). Tested by adding, removing and using the entry with `tools/test-start-menu.ps1`. The full install and uninstall cycle was not run again after this change.
+- Fixed: starting mac-shell while it was already running brought the Windows taskbar back over the dock.
+
 The numbers and tests further down describe the first version from that morning.
 
 ## What is running now
@@ -70,7 +75,7 @@ Still different:
 
 - Off: silent app installs, tips, suggestions, ads in Start and File Explorer, the "finish setting up" screen, the advertising ID (15 values, listed in `tools/common.ps1`).
 - Wallpaper: was `C:\WINDOWS\Web\Wallpaper\ThemeA\img20.jpg`, now our own `dunes-dark.png`.
-- Added: a `mac-shell` startup entry for this user.
+- Added: a `mac-shell` startup entry and a Start menu entry for this user.
 - Undo all of it: `.\uninstall.ps1`.
 
 Changed earlier, at your request: MongoDB starts manually (undo as admin: `Set-Service MongoDB -StartupType Automatic`) and Acer's usage-data program is uninstalled.

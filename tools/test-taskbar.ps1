@@ -16,6 +16,8 @@ $auto0 = Auto
 Check 'taskbar visible before the test' (Bar)
 Start-Process $exe; Start-Sleep 4
 Check 'taskbar hidden while running' (-not (Bar))
+Start-Process $exe; Start-Sleep 2
+Check 'starting it a second time changes nothing' ((Get-Process mac-shell).Count -eq 2 -and -not (Bar))
 & $exe quit; Start-Sleep 2
 Check 'taskbar back after quit' ((Bar) -and (Auto) -eq $auto0)
 Start-Process $exe; Start-Sleep 4

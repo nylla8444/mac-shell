@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 Stop-Shell
 if (Test-Path $Exe) { & $Exe restore; Start-Sleep 1 }   # makes sure the Windows taskbar is back
 Remove-ItemProperty $RunKey 'mac-shell' -ErrorAction SilentlyContinue
+[void](& "$PSScriptRoot\tools\start-menu.ps1" -Remove)
 if (Test-Path $Before) {
     $b = Get-Content $Before -Raw | ConvertFrom-Json
     foreach ($v in $b.values) {
