@@ -222,14 +222,14 @@ impl win::Win for Main {
                 5 => if let Some(d) = a.dock.get() { let _ = std::fs::write(cfg::dir().join("dock.txt"), d.describe()); },
                 6 => toggle_search(),
                 7 => show_apps(),
+                17 => { let _ = std::fs::write(cfg::dir().join("switch.txt"), switcher::describe()); }
+                18 => switcher::lose(),
                 9 => restart(),
                 10 => if let Some(d) = a.dock.get() { if l.0 >= 0 { d.scripted(l.0 as f32) } else { d.left_alone() } },
                 11 => if let Some(d) = a.dock.get() { d.edge(l.0 != 0) },
                 12 => dock::toggle_hiding(),
                 13 => if let Some(b) = a.bar.get() { b.press(bar::Zone::Control); },
                 14 => if let Some(c) = a.control.get() { let _ = std::fs::write(cfg::dir().join("control.txt"), c.describe()); },
-                17 => { let _ = std::fs::write(cfg::dir().join("switch.txt"), switcher::describe()); }
-                18 => switcher::lose(),
                 8 => if let Some(s) = a.search.get() { let _ = std::fs::write(cfg::dir().join("search.txt"), s.describe()); },
                 _ => {}
             },
