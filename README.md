@@ -44,6 +44,7 @@ Dock icons are listed in `pins.txt` in the same folder, one per line, in order. 
 - **Alt+A**, or the colourful first dock icon, shows all apps.
 - Click a dock icon to open, switch to or minimise an app. Right-click for its windows and to quit it.
 - To hide the dock when it is not used: right-click the space between its icons, or open the ⌘ menu, and choose **Turn Dock Hiding On**. Rest the mouse at the bottom edge of the screen to bring it back. Windows then get the full height.
+- The two-slider icon next to the clock opens **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness and sound. Drag or scroll the sliders. The small arrows open the list of networks and the Bluetooth settings.
 - Scroll on the menu bar to change the volume.
 - Tray icons of other programs: **⌘ menu, Show Windows Taskbar**.
 
@@ -60,8 +61,9 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 - Other programs' File and Edit menus cannot be shown in the bar, and windows keep Windows' own buttons. Both would need code injected into other programs, which can upset game anti-cheat software.
 - Only the main screen is supported.
 - Windows running as administrator cannot be minimised or closed from the dock.
-- Notifications, quick settings and the lock screen are still Windows' own.
+- Notifications and the lock screen are still Windows' own.
+- Control Center changes the brightness of the built-in screen only. The choice of a Wi-Fi network and passwords stay in Windows' own list.
 
 ## Tests
 
-`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily` and `test-hide` (`-Mouse` also moves the real mouse). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+`cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily` and `test-hide` (`-Mouse` also moves the real mouse). `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
