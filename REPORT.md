@@ -68,8 +68,8 @@ Still different:
 - The font is Segoe UI, not Apple's San Francisco, which is licensed for Apple platforms.
 - The glass blurs and tints but does not bend light at the edges like Liquid Glass.
 - Third-party icons sit on white tiles. macOS shows redesigned icons where the maker supplies one.
-- Control center, notifications and the lock screen are Windows' own.
-- No Siri, no window previews, and dock icons cannot be dragged. Their order is in `pins.txt`.
+- Notification banners and the lock screen are Windows' own. (Control Center, Notification Center, dragging dock icons and Alt+Tab were added in the evening, see the top.)
+- No Siri and no window previews.
 
 ## Windows settings changed
 

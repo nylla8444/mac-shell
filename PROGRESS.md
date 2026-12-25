@@ -15,6 +15,8 @@ Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no s
 - [x] Morning report (REPORT.md)
 - [x] Smooth dock at the full 165 pictures per second, less memory after the app grid (tools/test-smooth.ps1, tools/test-memory.ps1)
 - [x] Dock hiding with a menu switch (tools/test-hide.ps1, 18 of 18)
-
-
-
+- [x] Control Center (tools/test-control.ps1, 20 of 20)
+- [x] Notification Center with calendar (tools/test-center.ps1)
+- [x] Drag dock icons to move, keep or remove them (tools/test-drag.ps1)
+- [x] Alt+Tab as on a Mac (tools/test-switch.ps1)
+- [ ] A font close to Apple's (Apple's own is not licensed for Windows)
