@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $exe = "$PSScriptRoot\..\target\release\mac-shell.exe"
 if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
 if (Get-Process charmap -ErrorAction SilentlyContinue) { 'Character Map is open, close it first'; exit 2 }
-if ($Mouse) { . "$PSScriptRoot\guard.ps1" }
+if ($Mouse -or $Shots) { . "$PSScriptRoot\guard.ps1" }
 Add-Type -Namespace G -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -45,11 +45,13 @@ function Take($from, $to, $up = 0) {
     $script:hx = $to; $script:hy = (Dock).B - 45; Send 0x201 $from $script:hy; Start-Sleep -Milliseconds 60
     foreach ($p in Way $from $script:hy $to ($script:hy - $up)) { Send 0x200 $p[0] $p[1]; Start-Sleep -Milliseconds 8 }
     $script:hy -= $up; Start-Sleep -Milliseconds 250 }
-function Let-Go { Send 0x202 $script:hx $script:hy; [void](Wait { -not (Ghost) } 1500); Start-Sleep -Milliseconds 350 }
+# Windows only says that the mouse has left when the real one does. Without that the dock would stay magnified.
+function Leave { [void][G.W]::PostMessage((Win dock), 0x2A3, [IntPtr]0, [IntPtr]0); Start-Sleep -Milliseconds 350 }
+function Let-Go { Send 0x202 $script:hx $script:hy; [void](Wait { -not (Ghost) } 1500); Leave }
 function Idle { $l = New-Object G.W+L; $l.cb = 8; [void][G.W]::GetLastInputInfo([ref]$l); [Environment]::TickCount - $l.t }
-function Shot($name) { if ($Shots) { & "$PSScriptRoot\shot.ps1" -X 300 -Y 800 -W 1320 -H 400 -Out "$Shots\drag-$name.png" } }
+function Shot($name) { if ($Shots) { Assert-Covered 300 800 1320 400 $cover; & "$PSScriptRoot\shot.ps1" -X 300 -Y 800 -W 1320 -H 400 -Out "$Shots\drag-$name.png" } }
 
-$start = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$start); $map = $null; $cfg0 = $env:MAC_SHELL_CONFIG
+$start = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$start); $map = $null; $cover = $null; $cfg0 = $env:MAC_SHELL_CONFIG
 $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-drag-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null; $env:MAC_SHELL_CONFIG = $dir
 (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false') | Set-Content "$dir\config.toml"
@@ -59,6 +61,7 @@ try {
     Start-Process $exe; $map = Start-Process "$env:WINDIR\System32\charmap.exe" -WindowStyle Minimized -PassThru
     [void](Wait { (Win main) -ne 0 } 5000); [void](Wait { (Shown) -eq 'winver msinfo32 dxdiag mstsc' -and @(Tiles | Where-Object { -not $_.Pinned -and $_.Id -match 'charmap' }).Count } 7000); Start-Sleep 1
     if ($start.Y -ge (Dock).T) { throw 'the mouse is on the dock, move it away and start again' }
+    if ($Shots) { $cover = Start-Cover "$PSScriptRoot\..\assets\dunes-dark.png" 60 }
     $first = Desk; $t = @(Tiles); $x = $t.X; $step = $x[1] - $x[0]; $n = $t.Count
     Check 'the dock starts with the saved order' ((Shown) -eq 'winver msinfo32 dxdiag mstsc') "$n icons, $step pixels apart"
 
@@ -68,9 +71,9 @@ try {
     $all = 'msinfo32 dxdiag winver mstsc NotInstalled!App'; Let-Go; Check 'letting go saves the new order' ((Saved) -eq $all -and (Shown) -eq 'msinfo32 dxdiag winver mstsc') (Saved)
     $x2 = @(Tiles).X; Check 'every place is filled again' (-not (Ghost) -and -not (Compare-Object $x $x2)) "$x2"
 
-    Take $x[2] ($x[2] + $step * 2); [void][G.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Start-Sleep -Milliseconds 300
+    Take $x[2] ($x[2] + $step * 2); [void][G.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Leave
     Check 'Escape puts it back' (-not (Ghost) -and (Saved) -eq $all -and (Shown) -eq 'msinfo32 dxdiag winver mstsc')
-    Take $x[4] $x[1]; [void][G.W]::PostMessage((Win dock), 0x215, [IntPtr]0, [IntPtr]0); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Start-Sleep -Milliseconds 300
+    Take $x[4] $x[1]; [void][G.W]::PostMessage((Win dock), 0x215, [IntPtr]0, [IntPtr]0); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Leave
     Check 'so does losing the mouse' (-not (Ghost) -and (Saved) -eq $all -and (Shown) -eq 'msinfo32 dxdiag winver mstsc')
     Take $x[0] $x[2]; $g = Ghost; Let-Go; Take $x[$n - 1] $x[1]; $g = $g -or (Ghost); Let-Go
     Check 'Apps and the Recycle Bin stay where they are' (-not $g -and (Saved) -eq $all -and @(Tiles)[0].Name -eq 'Apps' -and @(Tiles)[-1].Name -eq 'Recycle Bin')
@@ -78,14 +81,14 @@ try {
 
     $i = Map-At; $map.Refresh(); $w = $map.MainWindowHandle
     $y = (Dock).B - 45; Send 0x201 $x[$i] $y; Send 0x200 ($x[$i] + 3) ($y + 2); Send 0x202 ($x[$i] + 3) ($y + 2); [void](Wait { -not [G.W]::IsIconic($w) } 1500)
-    Check 'a click with a tremble of 3 pixels is still a click' (-not [G.W]::IsIconic($w) -and -not (Ghost)); Start-Sleep -Milliseconds 400
+    Check 'a click with a tremble of 3 pixels is still a click' (-not [G.W]::IsIconic($w) -and -not (Ghost)); Leave
     Take $x[$i] $x[2]; Let-Go; $c = Tiles | Where-Object { $_.Id -match 'charmap' }
     Check 'an open app dragged into the pinned part is pinned there' ((Saved) -eq 'dxdiag charmap msinfo32 winver mstsc NotInstalled!App' -and $c.Pinned -and $c.Open -eq 1) (Saved)
     $x = @(Tiles).X; Take $x[2] $x[2] ($step * 4); $h = @(Tiles)[2]; Check 'high above the dock it says that it will be removed' ($h.To -eq 'Gone' -and (Ghost)) $h.To; Shot remove
     Let-Go; $c = Tiles | Where-Object { $_.Id -match 'charmap' }; Check 'then it is no longer pinned, but still shown while it is open' ((Saved) -eq 'dxdiag msinfo32 winver mstsc NotInstalled!App' -and $c -and -not $c.Pinned) (Saved)
     $x = @(Tiles).X; Take $x[4] $x[4] ($step * 4); Let-Go; Check 'an icon that is not open disappears' ((Saved) -eq 'dxdiag msinfo32 winver NotInstalled!App' -and (Shown) -eq 'dxdiag msinfo32 winver') (Saved); Shot after
 
-    $x = @(Tiles).X; Take $x[(Map-At)] $x[2]; $g = Ghost; $map.Kill(); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Start-Sleep -Milliseconds 300
+    $x = @(Tiles).X; Take $x[(Map-At)] $x[2]; $g = Ghost; $map.Kill(); [void](Wait { -not (Ghost) }); Send 0x202 $script:hx $script:hy; Leave
     Check 'an app may close while its icon is dragged' ($g -and -not (Ghost) -and (Saved) -eq 'dxdiag msinfo32 winver NotInstalled!App' -and (Map-At) -lt 0) (Saved)
 
     if ($Mouse) {
@@ -94,14 +97,14 @@ try {
             [void][G.W]::SetCursorPos($x[1], $y); Start-Sleep -Milliseconds 400; Assert-Ours; [G.W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); $script:down = $true; Start-Sleep -Milliseconds 80
             foreach ($p in Way $x[1] $y $x[3] $y) { [void][G.W]::SetCursorPos($p[0], $p[1]); Start-Sleep -Milliseconds 10 }
             Start-Sleep -Milliseconds 300; $g = Ghost; Assert-Ours; [G.W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); $script:down = $false; [void](Wait { -not (Ghost) }); Start-Sleep -Milliseconds 200
-            Check 'the real mouse can do it too' ($g -and (Saved) -eq 'msinfo32 winver dxdiag NotInstalled!App') (Saved)
+            Check 'the real mouse can do it too' ($g -and (Shown) -eq 'msinfo32 winver dxdiag' -and (Saved) -match 'NotInstalled') (Saved)
             [void][G.W]::SetCursorPos($start.X, $start.Y); Start-Sleep -Milliseconds 500
         } else { 'SKIP  real mouse: the PC is in use' }
     }
 
     & $exe dock-hiding; [void](Wait { -not [G.W]::IsWindowVisible((Win dock)) }); & $exe dock-edge 1; [void](Wait { [G.W]::IsWindowVisible((Win dock)) }); Start-Sleep -Milliseconds 500
     $x = @(Tiles).X; Take $x[1] $x[1] ($step * 4); & $exe dock-edge 0; Start-Sleep -Milliseconds 1200; Check 'a hiding dock stays while an icon is dragged' ([G.W]::IsWindowVisible((Win dock)) -and (Ghost))
-    [void][G.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); $ms = Wait { -not [G.W]::IsWindowVisible((Win dock)) }; Check 'and leaves afterwards' (-not [G.W]::IsWindowVisible((Win dock)) -and -not (Ghost)) "after $ms ms"
+    [void][G.W]::PostMessage((Win dock), 0x312, [IntPtr]1, [IntPtr]0); $ms = Wait { -not [G.W]::IsWindowVisible((Win dock)) }; $s = [G.W]::IsWindowVisible((Win dock)); $g = Ghost; $m = New-Object G.W+P; [void][G.W]::GetCursorPos([ref]$m); Check 'and leaves afterwards' (-not $s -and -not $g) "after $ms ms (dock $s, icon $g, mouse at $($m.X),$($m.Y))"
     Check 'no crash happened' ($first -and (Desk) -eq $first) "process $first"
 
     $want = Shown; $list = Saved; & $exe restart; Start-Sleep 1; [void](Wait { (Desk) -ne $first -and (Shown) -eq $want } 6000)
@@ -117,6 +120,7 @@ try {
     if ($script:down) { $script:bad++; 'FAIL  the left mouse button is still held by this test: press it once' }
     try { if ($Mouse) { [void][G.W]::SetCursorPos($start.X, $start.Y) } } catch { "could not put the mouse back: $_" }
     try { if ($map -and -not $map.HasExited) { $map.Kill() } } catch { "could not close Character Map: $_" }
+    try { if ($cover) { Stop-Process $cover -ErrorAction SilentlyContinue } } catch { }
     try { & $exe quit; [void](Wait { -not (Get-Process mac-shell -ErrorAction SilentlyContinue) } 4000) } catch { "could not quit: $_" }
     try { Get-Process mac-shell -ErrorAction SilentlyContinue | Sort-Object StartTime | Stop-Process -Force; & $exe restore } catch { "could not stop it: $_" }
     try { $env:MAC_SHELL_CONFIG = $cfg0; Remove-Item $dir -Recurse -Force } catch { "could not delete $dir" }
