@@ -267,20 +267,20 @@ impl Center {
     }
 
     fn step(&self) {
+        self.pace.done(); // first, so that no way out of here can forget it
         let t = self.last.replace(Instant::now()).elapsed().as_secs_f32();
         let s = if self.open.get() { self.slide.get() + t / 0.26 } else { self.slide.get() - t / 0.18 };
         self.slide.set(s.clamp(0.0, 1.0));
-        if s >= 1.0 || s <= 0.0 {
-            self.pace.set(false);
-        }
         if s <= 0.0 && !self.open.get() {
             return self.hide();
+        }
+        if s >= 1.0 {
+            self.pace.set(false);
         }
         if let Some(f) = self.surf.borrow().as_ref() {
             let _ = f.present(self.x(), self.pos.get().1, 255);
         }
         let _ = self.glass.go(self.x(), self.pos.get().1);
-        self.pace.done();
     }
 
     fn x(&self) -> i32 {
@@ -438,7 +438,7 @@ impl Center {
                         text(rt, &name, t, big(58.0, 10.0, w - 78.0, 28.0), &ink, Align::Left);
                         let more = if of > 1 { format!("{} more", of - 1) } else { String::new() };
                         let body = if o.body.is_empty() { &o.name } else { &o.body };
-                        paragraph(rt, &small, body, big(58.0, 28.0, w - 14.0, 29.0 + 16.0 * n.max(1) as f32), &ink);
+                        paragraph(rt, &small, body, big(58.0, 28.5, w - 14.0, 29.5 + 16.0 * n.max(1) as f32), 16.0 * s, &ink);
                         if hot(Act::Spread(i)) {
                             let k = text_width(&a.gfx, &time, &more)? / s + 16.0;
                             rt.FillRoundedRectangle(&round(big(w - k - 8.0, h - 23.0, w - 8.0, h - 5.0), 9.0 * s), &brush(rt, solid(light))?);
@@ -541,7 +541,10 @@ impl Center {
         let same = |app: &str| -> Vec<u32> { self.notes.borrow().iter().flatten().flatten().filter(|n| n.app == app).map(|n| n.id).collect() };
         let sure = self.sure.take();
         match act {
-            Act::Clear if sure => self.remove(self.notes.borrow().iter().flatten().flatten().map(|n| n.id).collect()),
+            Act::Clear if sure => {
+                let all = self.notes.borrow().iter().flatten().flatten().map(|n| n.id).collect(); // let go of the list before changing it
+                return self.remove(all);
+            }
             Act::Clear => self.sure.set(true),
             Act::Drop(i) => return self.remove(note(i).map(|n| n.id).into_iter().collect()),
             Act::DropAll(i) => return self.remove(note(i).map(|n| same(&n.app)).unwrap_or_default()),
@@ -610,7 +613,7 @@ impl Center {
                     Act::Drop(i) | Act::DropAll(i) | Act::Go(i) | Act::Spread(i) => self.notes.borrow().iter().flatten().flatten().nth(i).map(|n| n.app.replace(' ', "_")),
                     _ => None,
                 };
-                let name = format!("{a:?}").replace(['(', ')'], "");
+                let name = format!("{a:?}").replace('(', " ").replace(')', "");
                 t += &format!("{name} {} {} {} {} {}\n", x + v(r.left), y + v(r.top - self.scroll.get()), x + v(r.right), y + v(r.bottom - self.scroll.get()), app.unwrap_or_default());
             }
         }

@@ -14,4 +14,4 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $as = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 [void][Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
 $k = $as.MakeGenericMethod([Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]]).Invoke($null, @([Windows.UI.Notifications.Management.UserNotificationListener]::Current.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)))
-[void]$k.Wait(8000); $k.Result.Count
+[void]$k.Wait(8000); @($k.Result | ForEach-Object { 1 }).Count

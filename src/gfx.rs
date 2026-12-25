@@ -342,13 +342,14 @@ pub fn text(rt: &ID2D1RenderTarget, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_
     }
 }
 
-/// Several lines of text from the top of `r`. What does not fit ends in dots.
-pub fn paragraph(rt: &ID2D1RenderTarget, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F, b: &ID2D1SolidColorBrush) {
+/// Several lines of text from the top of `r`, `line` apart. What does not fit ends in dots.
+pub fn paragraph(rt: &ID2D1RenderTarget, f: &IDWriteTextFormat, s: &str, r: D2D_RECT_F, line: f32, b: &ID2D1SolidColorBrush) {
     let t: Vec<u16> = s.encode_utf16().collect();
     unsafe {
         let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, line * 0.8);
         rt.DrawText(&t, f, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
     }
 }
