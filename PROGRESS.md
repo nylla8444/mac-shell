@@ -19,4 +19,5 @@ Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no s
 - [x] Notification Center with calendar (tools/test-center.ps1)
 - [x] Drag dock icons to move, keep or remove them (tools/test-drag.ps1)
 - [x] Alt+Tab as on a Mac (tools/test-switch.ps1)
+- [x] Dock and menu bar stay while the screen is recorded (tools/test-full.ps1, 12 of 12)
 - [x] A font close to Apple's: Inter (Apple's own is not licensed for Windows)

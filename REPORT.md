@@ -2,6 +2,13 @@
 
 Everything here was checked on this laptop that morning unless it says otherwise.
 
+## Update, same day at about 19:10: the dock during a screen recording
+
+While Snipping Tool recorded the whole screen, the hidden dock did not come up and the menu bar went behind the windows. Snipping Tool lays a frame over the screen that lets the mouse through, and Windows reports that as a full-screen app. mac-shell now looks at the windows itself when Windows reports one, and ignores such a frame unless a real full-screen app is in front (`src/full.rs`).
+
+- `tools/test-full.ps1` copies the situation with a frame of its own. The version before fails 5 of its 12 checks, this one passes all 12.
+- 46 unit tests pass, and the live tests for daily life (8), hiding (14) and Alt+Tab (27) pass again on this build. The other live tests were not repeated.
+
 ## Update, same day at about 18:40: the Inter font
 
 All text of mac-shell is now set in Inter. The file comes from Google Fonts on GitHub and matches the checksum there. `look.font` chooses another one, and a name that does not exist gives Windows' own font. Measured with it: 13.7 MB after start (12.3 before), 24.7 MB after the app grid (24.1 before), 0.1% of one core when idle. 44 unit tests pass, and the live checks that depend on text sizes were run again: mouse 11, search 17, Notification Center 18, Alt+Tab 27.

@@ -487,7 +487,7 @@ impl Win for Bar {
                 let _ = self.refresh();
             }
             appbar::NOTIFY => match w.0 as u32 {
-                ABN_FULLSCREENAPP => crate::fullscreen(l.0 != 0),
+                ABN_FULLSCREENAPP => crate::full::said(l.0 != 0),
                 ABN_POSCHANGED => {
                     let a = app();
                     let hh = self.surf.borrow().as_ref().map_or(0, |s| s.h);

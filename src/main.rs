@@ -11,6 +11,7 @@ mod dates;
 mod dock;
 mod edge;
 mod find;
+mod full;
 mod gfx;
 mod glass;
 mod icons;
@@ -81,7 +82,7 @@ fn bind_hotkeys(main: HWND) {
 }
 
 /// A game or video took over the whole screen, or gave it back.
-pub fn fullscreen(on: bool) {
+fn fullscreen(on: bool) {
     switcher::covered(on);
     let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
     if let Some(b) = app().bar.get() {
@@ -142,6 +143,7 @@ impl win::Win for Main {
             WM_TIMER if w.0 == TICK => {
                 a.note_active(unsafe { GetForegroundWindow() });
                 switcher::check();
+                full::check();
                 if cfg::stamp() != a.cfg().stamp {
                     apply_settings();
                 }
@@ -164,6 +166,7 @@ impl win::Win for Main {
                 }
                 // Store apps become active before their window is ready, so look again now.
                 a.note_active(unsafe { GetForegroundWindow() });
+                full::check();
                 let look = (a.light(), sys::transparency());
                 if a.look.replace(look) != look {
                     relayout(); // Windows switched between light and dark
