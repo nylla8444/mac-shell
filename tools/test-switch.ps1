@@ -48,9 +48,11 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-switch-$(Get-Date -Format
 New-Item -ItemType Directory $dir | Out-Null
 $config = (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false')
 $config | Set-Content "$dir\config.toml"; $env:MAC_SHELL_CONFIG = $dir
-$script:bad = 0; $script:t = @(); $mine = @(); $ids = @(); $all = @(); $first = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $before = [T.W]::GetForegroundWindow()
+$script:bad = 0; $script:stray = ''; $script:t = @(); $mine = @(); $ids = @(); $all = @(); $first = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $before = [T.W]::GetForegroundWindow()
 $ALT = 0x12; $SHIFT = 0x10; $TAB = 9; $ESC = 0x1B; $LEFT = 0x25; $RIGHT = 0x27; $NOTHING = 0xE8
-function Check($name, $ok, $more = '') { if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
+# Titles tell when a window got a Tab or opened its menu. The first step after which one did is remembered.
+function Look($after) { if (-not $script:stray) { $n = 0; $script:stray = @($all | ForEach-Object { $n++; $t = Title $_; if ($t -match 'TAB|MENU') { "window $n after '$after':$($t -replace 'mac-shell switch test')" } }) -join '; ' } }
+function Check($name, $ok, $more = '') { Look $name; if (-not $ok) { $script:bad++ }; "{0}  {1} {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $name, $more }
 function Wait-For($what, $ms = 1500) { $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (& $what)) { if ($t.ElapsedMilliseconds -gt $ms) { return $false }; Start-Sleep -Milliseconds 20 }; $true }
 function Desk { $p = [uint32]0; [void][T.W]::GetWindowThreadProcessId([T.W]::FindWindow('MacShellWindow', 'mac-shell main'), [ref]$p); $p }
 function Front { [T.W]::GetForegroundWindow() }
@@ -83,7 +85,7 @@ function Ready {
 function Tap { Ready; Send $ALT $false; Tab; Send $ALT $true }
 function Hold { Ready; Send $ALT $false; Tab; [void](Wait-For { Shown } 600); Start-Sleep -Milliseconds 60 }
 function Let-Go { Send $ALT $true; Start-Sleep -Milliseconds 80 }
-function Bring($h) { [void][T.W]::PostMessage($h, 0x8001, [IntPtr]0, [IntPtr]0); if (-not (Wait-For { (Front) -eq $h })) { throw 'a test window did not come to the front' }; Start-Sleep -Milliseconds 80 }
+function Bring($h) { [void][T.W]::PostMessage($h, 0x8001, [IntPtr]0, [IntPtr]0); if (-not (Wait-For { (Front) -eq $h })) { throw "test window $(1 + [array]::IndexOf($all, $h)) did not come to the front, in front is number $(1 + [array]::IndexOf($all, (Front)))" }; Start-Sleep -Milliseconds 80 }
 function In-Front($h) { Wait-For { (Front) -eq $h } 1000 }
 function Mouse($m, $row) { $q = New-Object T.W+R; [void][T.W]::GetWindowRect((Strip), [ref]$q); [void][T.W]::PostMessage((Strip), $m, [IntPtr]0, [IntPtr](($row.y - $q.T) * 65536 + $row.x - $q.L)); Start-Sleep -Milliseconds 80 }
 function Hook-Is($v, $ms = 4500) { Wait-For { (State).hook -eq $v } $ms }
@@ -122,7 +124,8 @@ try {
     Check 'Alt may go up before Tab' (In-Front $three)
     Check 'no key is stuck' (-not ($ALT, $TAB, $SHIFT | Where-Object { [T.W]::GetAsyncKeyState($_) -lt 0 }))
     [void][T.W]::ShowWindow($three, 6); [void](Wait-For { [T.W]::IsIconic($three) }); Bring $one
-    Tap; Check 'a minimised window comes back' ((In-Front $three) -and (Wait-For { -not [T.W]::IsIconic($three) }))
+    $s = State; Tap; $ok = (In-Front $three) -and (Wait-For { -not [T.W]::IsIconic($three) })
+    Check 'a minimised window comes back' $ok "order $($s.rows[0..2].name -join ' '), now in front: $(1 + [array]::IndexOf($all, (Front))), still minimised: $([T.W]::IsIconic($three))"
 
     Hold; $s = State; $i = [array]::IndexOf(@($s.rows.name), 'SwitchTwo'); if (-not (Test-Mine $s.rows[$i])) { throw 'nothing to click on' }
     Mouse 0x202 $s.rows[$i]; $ok = In-Front $twoB; $gone = -not (Shown); Let-Go; Start-Sleep -Milliseconds 100; Check 'a click switches at once' ($ok -and $gone -and (Front) -eq $twoB)
@@ -133,14 +136,14 @@ try {
 
     & $exe switch-break; Start-Sleep -Milliseconds 700; Press $NOTHING; $lost = [int](State).heard -gt 500
     $back = Wait-For { Press $NOTHING; Start-Sleep -Milliseconds 300; [int](State).heard -lt 800 } 8000
-    Check 'a lost hook is noticed and set again' ($lost -and $back)
+    Check 'a lost hook is noticed and set again' ($lost -and $back) "lost: $lost, back: $back"
     Tap; Check 'and works again' (In-Front $three)
     [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0); $off = Hook-Is 'off'; [void][T.W]::PostMessage($three, 0x8002, [IntPtr]0, [IntPtr]0)
     Check 'a full-screen app gets Windows'' own Alt+Tab' ($off -and (Hook-Is 'on'))
     $config.Replace('enabled = true          # Alt+Tab', 'enabled = false         # Alt+Tab') | Set-Content "$dir\config.toml"; $off = Hook-Is 'off'
     $config | Set-Content "$dir\config.toml"; Check 'the setting works at once, both ways' ($off -and (Hook-Is 'on'))
     Bring $twoB; Bring $three; Tap; Check 'and switches afterwards' (In-Front $twoB)
-    Check 'still no Tab and no menu in any window' (-not ($all | Where-Object { (Title $_) -match 'TAB|MENU' }))
+    Check 'still no Tab and no menu in any window' (-not $script:stray) $script:stray
     Check 'no crash happened' ($first -and (Desk) -eq $first)
     Get-Process mac-shell | ForEach-Object { "      memory: private $([math]::Round($_.PrivateMemorySize64/1MB,1)) MB" }
 } catch { Check 'the test ran to its end' $false "$_ (line $($_.InvocationInfo.ScriptLineNumber))" } finally {

@@ -26,6 +26,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 use windows::{
     Win32::{
@@ -337,6 +338,9 @@ pub fn used(h: HWND) {
             r.retain(|x| *x != h && unsafe { IsWindow(Some(*x)) }.as_bool());
             r.insert(0, h);
         }
+        if let Some(s) = d.strip.get().filter(|s| s.new.get() == h) {
+            s.old.set(h); // it worked, so there is nothing to try again. See RETRY
+        }
     })
 }
 
@@ -359,7 +363,17 @@ pub fn key(w: WPARAM, l: LPARAM) {
         _ if !s.open.get() => {}
         Act::Next | Act::Right => s.step(1, again),
         Act::Back | Act::Left => s.step(-1, again),
-        Act::Go => s.go(s.sel.get()),
+        Act::Go => {
+            // The hook tells us before Windows has handed out the release of Alt. A window that comes to the front too soon
+            // gets that release, takes it for a tap on Alt and may open its menu bar.
+            for _ in 0..50 {
+                if !down(VK_MENU) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            s.go(s.sel.get());
+        }
         Act::Cancel => s.close(),
         Act::Quit => s.each(|h| {
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
@@ -510,6 +524,9 @@ impl Switcher {
             unsafe {
                 let front = GetForegroundWindow();
                 if GetAncestor(front, GA_ROOTOWNER) != h || IsIconic(h).as_bool() {
+                    if down(VK_MENU) {
+                        mask(); // chosen with the mouse: the window we leave must not remember a lone Alt either
+                    }
                     (self.old.set(front), self.new.set(h));
                     bring(h);
                     SetTimer(Some(self.hwnd), RETRY, 120, None);
