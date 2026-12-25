@@ -1,4 +1,6 @@
 # Tests Alt+Tab with the real keys, on small windows of its own. No key is pressed while a window of another program is in front.
+# -Shots <folder> also photographs the strip over our own wallpaper.
+param([string]$Shots = '', [ValidateSet('dark', 'light')][string]$Mode = 'dark')
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path "$PSScriptRoot\..\target\release\mac-shell.exe").Path
 if (Get-Process mac-shell -ErrorAction SilentlyContinue) { 'mac-shell is already running, quit it first'; exit 2 }
@@ -46,7 +48,7 @@ class Test : Form, IMessageFilter {
 '@
 $dir = Join-Path ([IO.Path]::GetTempPath()) "mac-shell-switch-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory $dir | Out-Null
-$config = (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false')
+$config = (Get-Content "$PSScriptRoot\..\config.default.toml" -Raw).Replace('hide_windows_taskbar = true', 'hide_windows_taskbar = false').Replace('theme = "auto"', "theme = `"$Mode`"")
 $config | Set-Content "$dir\config.toml"; $env:MAC_SHELL_CONFIG = $dir
 $script:bad = 0; $script:stray = ''; $script:t = @(); $mine = @(); $ids = @(); $all = @(); $first = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $before = [T.W]::GetForegroundWindow()
 $ALT = 0x12; $SHIFT = 0x10; $TAB = 9; $ESC = 0x1B; $LEFT = 0x25; $RIGHT = 0x27; $NOTHING = 0xE8
@@ -101,6 +103,12 @@ try {
     foreach ($p in $mine) { if (-not (Wait-For { $p.Refresh(); $p.MainWindowHandle -ne 0 } 8000)) { throw 'a test window did not open' }; $all += $p.MainWindowHandle }
     $one, $twoA, $twoB, $three = $all; Start-Sleep 1; $first = Desk
     foreach ($h in $all) { Bring $h }
+    if ($Shots) {
+        $cover = Start-Cover "$PSScriptRoot\..\assets\dunes-$Mode.png" 20
+        try { Bring $three; Hold; Start-Sleep -Milliseconds 250; Assert-Covered 300 450 1320 300 @{ Id = @($cover.Id) + $ids }; & "$PSScriptRoot\shot.ps1" -X 300 -Y 450 -W 1320 -H 300 -Out "$Shots\switch-$Mode.png"; Press $ESC; Let-Go }
+        finally { Stop-Process $cover -ErrorAction SilentlyContinue; [void]$cover.WaitForExit(2000) }
+        Bring $twoB; Bring $three
+    }
 
     $s = State; Check 'the hook is installed' ($s.hook -eq 'on')
     Check 'last used first, one entry per app' (($s.rows[0..2].name -join ' ') -eq 'SwitchThree SwitchTwo SwitchOne' -and $s.rows[1].wins.Count -eq 2) ($s.rows[0..2].name -join ', ')
