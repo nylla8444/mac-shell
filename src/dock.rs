@@ -50,7 +50,7 @@ pub struct Dock {
     pace: Pace,
     surf: RefCell<Option<Surface>>,
     tiles: RefCell<Vec<Tile>>,
-    icons: Icons,
+    pub icons: Icons,
     art: RefCell<Option<Art>>,
     aim: Cell<f32>,           // where the mouse really is
     mouse: Cell<Option<f32>>, // follows it smoothly, also kept while the icons shrink back

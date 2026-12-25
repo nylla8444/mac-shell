@@ -147,6 +147,7 @@ mod tests {
         let c = Cfg::parse(DEFAULT);
         assert!(c.b("bar.enabled", false));
         assert!(c.b("dock.enabled", false));
+        assert!(c.b("switcher.enabled", false));
         assert_eq!(c.s("search.hotkey", ""), "alt+space");
     }
 }

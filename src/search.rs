@@ -379,7 +379,7 @@ impl Search {
 }
 
 /// Cuts text that is too wide and ends it with an ellipsis.
-fn shorten(g: &Gfx, f: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, s: &str, w: f32) -> Result<String> {
+pub fn shorten(g: &Gfx, f: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, s: &str, w: f32) -> Result<String> {
     if text_width(g, f, s)? <= w {
         return Ok(s.into());
     }

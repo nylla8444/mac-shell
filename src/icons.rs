@@ -187,10 +187,17 @@ impl Icons {
 
     pub fn paint(&self, to: &Canvas, id: &str, x: f32, y: f32, s: f32) {
         self.want("", s.ceil() as i32); // the empty tile stands in while an icon loads
+        let _ = self.ready(to, id, x, y, s) || self.ready(to, "", x, y, s);
+    }
+
+    /// Paints an icon only if it has been loaded.
+    pub fn ready(&self, to: &Canvas, id: &str, x: f32, y: f32, s: f32) -> bool {
         let tiles = self.tiles.borrow();
-        if let Some(p) = tiles.get(id).and_then(|t| t.pic.as_ref()).or(tiles[""].pic.as_ref()) {
+        let pic = tiles.get(id).and_then(|t| t.pic.as_ref());
+        if let Some(p) = pic {
             to.put(p, x, y, s, s);
         }
+        pic.is_some()
     }
 
     /// Draws one finished tile: background, picture and edge.
