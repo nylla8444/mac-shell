@@ -108,9 +108,11 @@ Changed earlier, at your request: MongoDB starts manually (undo as admin: `Set-S
 
 Changed on 25 December 2026, with your approval: the scheduled task "Software Update Application" is disabled. It ran with high rights and pointed to a missing file in a folder that normal users can create. Undo as admin: `Enable-ScheduledTask -TaskName "Software Update Application"`.
 
+Changed on 25 December 2026 at 18:43, at your request: Samsung Magician and Google Play Games no longer start by themselves. The services `SamsungMagicianSVC`, `CMigrationService` and `GooglePlayGamesServices-26.12.188.0` start manually, and the scheduled tasks `SamsungMagician` and `Google Play Games Notifier` are disabled. Opening Google Play Games enables its task again. Undo as admin: `Set-Service <name> -StartupType Automatic` for each service and `Enable-ScheduledTask -TaskName <name>` for each task.
+
 ## Needs an administrator, so not done
 
-- Samsung Magician startup, the Google Play Games service, unused VPN services (WARP, Tailscale, Windscribe), Acer Jumpstart and Planet9.
+- Unused VPN services (WARP, Tailscale, Windscribe), Acer Jumpstart and Planet9.
 - Two Acer services seem to leak handles. Restarting Windows resets them.
 
 ## Not checked
