@@ -117,6 +117,7 @@ fn relayout() {
 /// Reads the settings file again and rebuilds everything that depends on it.
 pub fn apply_settings() {
     *app().cfg.borrow_mut() = Rc::new(cfg::Cfg::load());
+    app().gfx.use_font(&app().cfg().s("look.font", "Inter"));
     bind_hotkeys(app().main);
     switcher::apply();
     relayout();
@@ -317,6 +318,7 @@ fn run() -> Result<i32> {
             control: Default::default(),
             center: Default::default(),
         });
+        a.gfx.use_font(&a.cfg().s("look.font", "Inter"));
         let _ = a.menu.set(menu::Menu::new(&a.compose)?);
         a.note_active(GetForegroundWindow());
         if a.cfg().b("bar.enabled", true) {

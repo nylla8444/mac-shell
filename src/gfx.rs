@@ -1,6 +1,6 @@
 //! Drawing: Direct2D in software mode onto a 32-bit bitmap, shown with a layered window.
 //! No Direct3D device is created, which keeps the memory of this process small.
-use std::{arch::x86_64::*, marker::PhantomData};
+use std::{arch::x86_64::*, cell::RefCell, marker::PhantomData, path::PathBuf};
 use windows::{
     Win32::{
         Foundation::*,
@@ -19,6 +19,24 @@ use windows::{
 pub struct Gfx {
     pub d2d: ID2D1Factory,
     pub dw: IDWriteFactory,
+    face: RefCell<Face>,
+}
+
+/// The font of all text. `own` is set for the one that comes with the program, which Windows does not know.
+struct Face {
+    name: HSTRING,
+    own: Option<(IDWriteFactory6, IDWriteFontCollection2)>,
+}
+
+const PLAIN: &str = "Segoe UI Variable Text"; // part of Windows 11
+
+/// Inter next to the program, or in the source folder for test builds.
+fn font_file() -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some("assets/Inter.ttf".into());
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    [dir.join("Inter.ttf"), dir.join("../../assets/Inter.ttf")].into_iter().find(|p| p.is_file())
 }
 
 impl Gfx {
@@ -27,14 +45,52 @@ impl Gfx {
             Ok(Self {
                 d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
                 dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
+                face: RefCell::new(Face { name: PLAIN.into(), own: None }),
             })
         }
     }
 
+    /// Chooses the font for everything drawn from now on: Inter, or any installed font. One that is not there gives Windows' own.
+    pub fn use_font(&self, name: &str) {
+        let name = name.trim();
+        let own = if name.eq_ignore_ascii_case("Inter") { self.inter().ok() } else { None };
+        let known = own.is_some() || self.installed(name).unwrap_or(false);
+        let name = if own.is_some() { "Inter" } else if known { name } else { PLAIN };
+        *self.face.borrow_mut() = Face { name: name.into(), own };
+    }
+
+    fn installed(&self, name: &str) -> Result<bool> {
+        unsafe {
+            let (mut all, mut at, mut found) = (None, 0, BOOL(0));
+            self.dw.GetSystemFontCollection(&mut all, false)?;
+            all.ok_or(E_FAIL)?.FindFamilyName(&HSTRING::from(name), &mut at, &mut found)?;
+            Ok(found.as_bool())
+        }
+    }
+
+    /// Inter is one file with all weights. It is only opened, not installed.
+    fn inter(&self) -> Result<(IDWriteFactory6, IDWriteFontCollection2)> {
+        let path = HSTRING::from(font_file().ok_or(E_FAIL)?.as_os_str());
+        unsafe {
+            let dw: IDWriteFactory6 = self.dw.cast()?;
+            let set = dw.CreateFontSetBuilder()?;
+            set.AddFontFile(&path)?;
+            let all = dw.CreateFontCollectionFromFontSet(&set.CreateFontSet()?, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)?;
+            Ok((dw, all))
+        }
+    }
+
     pub fn font(&self, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
+        let face = self.face.borrow();
+        if let Some((dw, all)) = &face.own {
+            let axis = |tag, value| DWRITE_FONT_AXIS_VALUE { axisTag: tag, value };
+            // Large text gets the tighter shapes made for it.
+            let axes = [axis(DWRITE_FONT_AXIS_TAG_WEIGHT, weight as f32), axis(DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, size.clamp(14.0, 32.0))];
+            return unsafe { dw.CreateTextFormat(&face.name, all, &axes, size, w!("en-us"))?.cast() };
+        }
         unsafe {
             self.dw.CreateTextFormat(
-                w!("Segoe UI Variable Text"),
+                &face.name,
                 None,
                 DWRITE_FONT_WEIGHT(weight),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -408,6 +464,23 @@ mod tests {
         let g = Gfx::new().unwrap();
         let s = g.sprite(n, n, |rt| unsafe { Ok(rt.FillRectangle(&rect(0.0, 0.0, n as f32, n as f32), &brush(rt, c)?)) }).unwrap();
         (g, s)
+    }
+
+    #[test]
+    fn inter_comes_with_the_program() {
+        let g = Gfx::new().unwrap();
+        let width = |size, weight| text_width(&g, &g.font(size, weight).unwrap(), "Notification Center 0123").unwrap();
+        let windows = width(16.0, 400);
+        g.use_font("inter");
+        assert!(g.face.borrow().own.is_some());
+        let (thin, half, bold) = (width(16.0, 400), width(16.0, 550), width(16.0, 700));
+        assert!(thin != windows && thin < half && half < bold, "{windows} {thin} {half} {bold}"); // every weight, not only the named ones
+        assert!(width(32.0, 400) < thin * 2.0 * 0.99, "{} {thin}", width(32.0, 400)); // large text is set tighter
+        for (name, want) in [("Consolas", "Consolas"), ("No Such Font", PLAIN), ("", PLAIN)] {
+            g.use_font(name);
+            assert_eq!(g.face.borrow().name.to_string(), want);
+            width(16.0, 400);
+        }
     }
 
     #[test]

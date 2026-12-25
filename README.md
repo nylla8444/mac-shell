@@ -25,6 +25,7 @@ Open `%USERPROFILE%\.config\mac-shell\config.toml`, or choose **Customize This D
 | `look.theme` | `auto`, `light` or `dark` |
 | `look.glass` | 0 is clear, 1 is strongly tinted (like the macOS 27 slider) |
 | `look.corner` | corner roundness |
+| `look.font` | `Inter`, which comes with mac-shell, or the name of any installed font |
 | `bar.height`, `bar.text`, `bar.clock_date`, `bar.clock_time` | size, text colour and clock format |
 | `bar.show_cpu`, `bar.show_ram`, `bar.show_battery_percent` | extra readouts |
 | `dock.size`, `dock.magnify`, `dock.gap` | icon size, growth under the mouse, space below |
@@ -80,3 +81,7 @@ If mac-shell crashes, a tiny guard process brings the Windows taskbar back and s
 ## Tests
 
 `cargo test` runs the unit tests. The scripts in `tools` test the running program: `test-taskbar`, `test-mouse`, `test-search`, `test-daily`, `test-center` (Notification Center, with made-up notifications), `test-drag` (moving dock icons) and `test-hide` (for both, `-Mouse` also uses the real mouse). `test-switch` presses the real Alt+Tab on small windows of its own, so leave the keyboard alone for 20 seconds. `test-control` switches everything in Control Center and puts it back (run it in a normal terminal). Real clicks only happen while one of mac-shell's own windows is under the pointer (`guard.ps1`). `test-smooth` measures how evenly the dock follows the mouse, and `test-memory` what stays in memory after using the app grid. `test-start-menu.ps1` checks the Start menu entry (run it in a normal terminal), `test-install.ps1` checks that uninstalling restores every setting, and `measure.ps1` measures memory and CPU. Quit mac-shell before running them.
+
+## Credits
+
+The text is set in [Inter](https://github.com/rsms/inter) by The Inter Project Authors, under the SIL Open Font License (`assets/Inter-LICENSE.txt`). Apple's own San Francisco is only licensed for Apple platforms. Inter is opened by mac-shell alone and is not installed in Windows, so other programs look the same as before.

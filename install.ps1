@@ -15,7 +15,7 @@ if (-not (Test-Path $Before)) {
 }
 Stop-Shell
 Copy-Item $new $Exe -Force
-Copy-Item "$PSScriptRoot\assets\dunes-dark.png", "$PSScriptRoot\assets\dunes-light.png" $Home2 -Force
+foreach ($f in 'dunes-dark.png', 'dunes-light.png', 'Inter.ttf', 'Inter-LICENSE.txt') { Copy-Item "$PSScriptRoot\assets\$f" $Home2 -Force }
 Set-ItemProperty $RunKey 'mac-shell' "`"$Exe`""
 [void](& "$PSScriptRoot\tools\start-menu.ps1")
 if (-not $KeepSuggestions) {

@@ -4,6 +4,7 @@
 theme = "auto"          # auto (follow Windows), light or dark
 glass = 0.35            # 0 = clear glass, 1 = strongly tinted glass
 corner = 20             # corner roundness of the dock, menus and search box
+font = "Inter"          # Inter (comes with mac-shell, close to Apple's font) or the name of any installed font
 
 [bar]
 enabled = true

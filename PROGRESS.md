@@ -19,4 +19,4 @@ Rules: reversible changes only, no admin prompts, never touch the RTX 4050, no s
 - [x] Notification Center with calendar (tools/test-center.ps1)
 - [x] Drag dock icons to move, keep or remove them (tools/test-drag.ps1)
 - [x] Alt+Tab as on a Mac (tools/test-switch.ps1)
-- [ ] A font close to Apple's (Apple's own is not licensed for Windows)
+- [x] A font close to Apple's: Inter (Apple's own is not licensed for Windows)

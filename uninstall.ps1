@@ -14,6 +14,6 @@ if (Test-Path $Before) {
     if ((Read-Value 'HKCU:\Control Panel\Desktop' 'WallPaper') -like "$Home2*") { Set-Wallpaper $b.wallpaper }
     Remove-Item $Before
 }
-foreach ($f in 'mac-shell.exe', 'dunes-dark.png', 'dunes-light.png', 'hotkey.txt') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue }
+foreach ($f in 'mac-shell.exe', 'dunes-dark.png', 'dunes-light.png', 'Inter.ttf', 'Inter-LICENSE.txt', 'hotkey.txt') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue }
 if ($All) { foreach ($f in 'config.toml', 'pins.txt') { Remove-Item (Join-Path $Home2 $f) -ErrorAction SilentlyContinue } }
 'Removed. Windows is back to how it was.'

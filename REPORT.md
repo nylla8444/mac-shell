@@ -2,6 +2,10 @@
 
 Everything here was checked on this laptop that morning unless it says otherwise.
 
+## Update, same day at about 18:40: the Inter font
+
+All text of mac-shell is now set in Inter. The file comes from Google Fonts on GitHub and matches the checksum there. `look.font` chooses another one, and a name that does not exist gives Windows' own font. Measured with it: 13.7 MB after start (12.3 before), 24.7 MB after the app grid (24.1 before), 0.1% of one core when idle. 44 unit tests pass, and the live checks that depend on text sizes were run again: mouse 11, search 17, Notification Center 18, Alt+Tab 27.
+
 ## Update, same day at about 18:30: Control Center, Notification Center, dragging, Alt+Tab
 
 - **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness and sound, from the two-slider icon next to the clock.
@@ -87,7 +91,7 @@ Fixed after comparing: dock icon size and spacing, dividers between pinned, open
 Still different:
 
 - Windows keep Windows' own title bars and buttons, and other programs' File and Edit menus are not in the bar. Both need code injected into other programs.
-- The font is Segoe UI, not Apple's San Francisco, which is licensed for Apple platforms.
+- The font is Inter since the evening, not Apple's San Francisco, which is licensed for Apple platforms.
 - The glass blurs and tints but does not bend light at the edges like Liquid Glass.
 - Third-party icons sit on white tiles. macOS shows redesigned icons where the maker supplies one.
 - Notification banners and the lock screen are Windows' own. (Control Center, Notification Center, dragging dock icons and Alt+Tab were added in the evening, see the top.)
