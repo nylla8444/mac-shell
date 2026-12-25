@@ -2,6 +2,28 @@
 
 Everything here was checked on this laptop that morning unless it says otherwise.
 
+## Update, same day at about 18:30: Control Center, Notification Center, dragging, Alt+Tab
+
+- **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness and sound, from the two-slider icon next to the clock.
+- **Notification Center**: a click on the clock shows the notifications Windows keeps, stacked by app, and a calendar.
+- **Dock**: icons can be dragged to a new place, into the pinned part, or out of the dock.
+- **Alt+Tab**: one icon per app, as on a Mac.
+
+| Measured between 18:11 and 18:25 on the build in daily use | |
+|---|---|
+| Unit tests | 43 pass |
+| Live checks | 159 pass: mouse 11, taskbar 8, hiding 14, search 17, daily life 8, Notification Center 18, dragging 23, Alt+Tab 27, Control Center 20, Start menu 6, launch 7 |
+| Memory after start (private) | 12.3 MB, plus 1.5 MB for the guard process |
+| Memory after scrolling through the app grid four times | 24.1 MB |
+| Dock pictures per second during a sweep | 163, at 21% of one core |
+| CPU when idle | 0.1% of one core |
+| Program size | 872 KB |
+
+- One idle measurement of 30 seconds gave 9.5% of one core. It did not come back in a second 30 second run (with the mouse position written down) or with the mouse resting on the dock. That is about 14 seconds of dock animation, so probably the mouse was moving over the dock of the test copy. This was not proven.
+- Alt+Tab had two faults that only showed in some runs, both fixed: a second switch within an eighth of a second could be undone, and the window that came to the front could open its menu bar. All nine complete test runs since then pass.
+- An early test of Control Center clicked and typed keys in a browser window by mistake, because its own window had closed. Real clicks and keys now only happen while a window of the test is under the pointer or in front (`tools/guard.ps1`).
+- Not run again on this build: the full install and uninstall cycle (`tools/test-install.ps1`).
+
 ## Update, same day at about 16:20
 
 | | Before | Now |

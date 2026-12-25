@@ -4,6 +4,8 @@ A light desktop for Windows 11 that looks like macOS 27: a menu bar, a glass doc
 
 ![Dark](docs/dark.jpg)
 
+![Notification Center in dark and light, with made-up notifications](docs/notifications.jpg)
+
 ## Install and remove
 
 ```powershell
