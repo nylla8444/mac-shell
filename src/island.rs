@@ -33,7 +33,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 const STEP: u32 = WM_APP + 20;
-const BEAT: usize = 1; // the bars that move with the music
+const BEAT: u32 = WM_APP + 30; // the bars that move while music plays
 const END: usize = 2; // look again: something was only shown for a moment
 const LEAVE: usize = 3; // the mouse went away
 const ASK: usize = 4; // several messages about one new song come at once
@@ -233,7 +233,8 @@ pub struct Island {
     timer: Cell<Option<Countdown>>,
     ring: Cell<Option<(u32, Instant)>>, // how long the timer was, and when it ended
     loud: Cell<bool>,
-    beats: Cell<u32>,
+    beats: Pace,
+    told: Cell<u64>, // the second that the player shows, counted from the start
     started: Instant,
 }
 
@@ -281,6 +282,11 @@ fn strongest(px: &[u8]) -> [f32; 3] {
     c.map(|v| 0.18 + 0.82 * v / hi)
 }
 
+/// Whether the bars are drawn again and again: only while something plays and they can be seen.
+fn moves(playing: bool, bars: bool, covered: bool) -> bool {
+    playing && bars && !covered
+}
+
 /// How high the bars stand at a moment, 0 to 1. Each has a rhythm of its own.
 fn bars(t: f32) -> [f32; 4] {
     [(7.3, 0.0), (9.7, 1.3), (8.1, 2.9), (11.3, 4.1)].map(|(f, p)| {
@@ -321,7 +327,8 @@ impl Island {
             timer: Default::default(),
             ring: Default::default(),
             loud: Default::default(),
-            beats: Default::default(),
+            beats: Pace::calm(hwnd, BEAT, Duration::from_millis(45)), // some 20 a second, as every picture costs Windows too. An end of a bar in the pill moves about a pixel each time
+            told: Default::default(),
             started: now,
         });
         // A timer goes on when Lumra is started again. One that ended some minutes ago is still told about.
@@ -345,9 +352,10 @@ impl Island {
             *self.heard.borrow_mut() = None;
             *self.surf.borrow_mut() = None;
             self.pace.set(false);
+            self.beats.set(false);
             self.now.set(Gone);
             self.size.set(Default::default());
-            for t in [BEAT, END, LEAVE, ASK, SECOND] {
+            for t in [END, LEAVE, ASK, SECOND] {
                 let _ = unsafe { KillTimer(Some(self.hwnd), t) };
             }
             let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
@@ -673,12 +681,8 @@ impl Island {
                 Some(d) => SetTimer(Some(self.hwnd), END, d.as_millis() as u32 + 15, None),
                 None => KillTimer(Some(self.hwnd), END).map_or(0, |_| 0),
             };
-            if self.playing() && self.has_bars(s) && !self.covered.get() {
-                SetTimer(Some(self.hwnd), BEAT, 100, None);
-            } else {
-                let _ = KillTimer(Some(self.hwnd), BEAT);
-            }
         }
+        self.beats.set(moves(self.playing(), self.has_bars(s), self.covered.get()));
         self.wind();
     }
 
@@ -1002,11 +1006,12 @@ impl Island {
 
     /// The next beat: only the bars are drawn anew, and once a second the time in the player.
     fn beat(&self) -> Result<()> {
-        let (show, n) = (self.now.get(), self.beats.replace(self.beats.get() + 1));
+        let show = self.now.get();
         if self.pace.on() || self.covered.get() || !self.has_bars(show) {
             return Ok(());
         }
-        if show == Player && n % 10 == 0 {
+        let second = self.started.elapsed().as_secs();
+        if show == Player && self.told.replace(second) != second {
             return self.render();
         }
         let (s, b, surf) = (app().scale, self.body(), self.surf.borrow());
@@ -1148,10 +1153,13 @@ impl Win for Island {
                 }
                 self.pace.done();
             }
-            WM_TIMER => match w.0 {
-                BEAT => {
+            BEAT => {
+                if self.beats.on() {
                     let _ = self.beat();
                 }
+                self.beats.done();
+            }
+            WM_TIMER => match w.0 {
                 END => self.update(),
                 SECOND => self.second(),
                 ASK => {
@@ -1212,6 +1220,14 @@ mod tests {
             top = top.max(s.x);
         }
         assert!(s.rests(100.0) && top > 100.0 && top < 106.0, "{top}");
+    }
+
+    #[test]
+    fn the_bars_rest_when_nothing_plays_or_nobody_sees_them() {
+        assert!(moves(true, true, false));
+        assert!(!moves(false, true, false)); // paused, or no player
+        assert!(!moves(true, false, false)); // the island shows something else
+        assert!(!moves(true, true, true)); // behind a full screen
     }
 
     #[test]
